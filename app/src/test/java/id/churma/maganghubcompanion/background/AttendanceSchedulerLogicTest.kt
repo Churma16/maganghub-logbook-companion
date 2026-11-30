@@ -51,7 +51,7 @@ class AttendanceSchedulerLogicTest {
     fun testNextAlarmCalculation_AttendedScheduleTomorrow() {
         val today = LocalDate.of(2026, 11, 24)
         val afternoonTime = ZonedDateTime.of(today, LocalTime.of(14, 0), zoneWib)
-        val settings = ReminderSettings(startHour = 16, endHour = 24, intervalMinutes = 30)
+        val settings = ReminderSettings(morningReminderEnabled = false, startHour = 16, endHour = 24, intervalMinutes = 30)
 
         val nextTrigger = AttendanceAlarmScheduler.calculateNextTriggerTime(afternoonTime, true, settings)
 
@@ -61,10 +61,36 @@ class AttendanceSchedulerLogicTest {
     }
 
     @Test
+    fun testNextAlarmCalculation_AttendedScheduleTomorrow_MorningCheck() {
+        val today = LocalDate.of(2026, 11, 24)
+        val afternoonTime = ZonedDateTime.of(today, LocalTime.of(14, 0), zoneWib)
+        val settings = ReminderSettings(morningReminderEnabled = true, workStartHour = 8, startHour = 16, endHour = 24, intervalMinutes = 30)
+
+        val nextTrigger = AttendanceAlarmScheduler.calculateNextTriggerTime(afternoonTime, true, settings)
+
+        assertEquals(today.plusDays(1), nextTrigger.toLocalDate())
+        assertEquals(8, nextTrigger.hour)
+        assertEquals(0, nextTrigger.minute)
+    }
+
+    @Test
+    fun testNextAlarmCalculation_BeforeMorningCheckTriggersAtWorkStart() {
+        val today = LocalDate.of(2026, 11, 24)
+        val earlyMorning = ZonedDateTime.of(today, LocalTime.of(6, 30), zoneWib)
+        val settings = ReminderSettings(morningReminderEnabled = true, workStartHour = 8, startHour = 16, endHour = 24, intervalMinutes = 30)
+
+        val nextTrigger = AttendanceAlarmScheduler.calculateNextTriggerTime(earlyMorning, false, settings)
+
+        assertEquals(today, nextTrigger.toLocalDate())
+        assertEquals(8, nextTrigger.hour)
+        assertEquals(0, nextTrigger.minute)
+    }
+
+    @Test
     fun testNextAlarmCalculation_EndOfWindowRollsToTomorrow() {
         val today = LocalDate.of(2026, 11, 24)
         val lateNightTime = ZonedDateTime.of(today, LocalTime.of(23, 45), zoneWib)
-        val settings = ReminderSettings(startHour = 16, endHour = 24, intervalMinutes = 30)
+        val settings = ReminderSettings(morningReminderEnabled = false, startHour = 16, endHour = 24, intervalMinutes = 30)
 
         val nextTrigger = AttendanceAlarmScheduler.calculateNextTriggerTime(lateNightTime, false, settings)
 

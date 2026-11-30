@@ -33,6 +33,7 @@ data class WidgetDataSnapshot(
     val isMentorOverdue: Boolean,
     val thresholdDays: Int = 3,
     val lastCheckTimestamp: Long = 0L,
+    val isDataStale: Boolean = false,
     val reminderEnabled: Boolean = true,
     val reminderStartHour: Int = 16,
     val reminderIntervalMinutes: Int = 15,
@@ -173,15 +174,16 @@ data class WidgetDataSnapshot(
         }
     }
 
-    fun getFooterRight1x5(): String {
-        if (lastCheckTimestamp <= 0L) return ""
-        val timeStr = formatTime(lastCheckTimestamp)
-        return "Dicek $timeStr"
+    fun getFooterRight1x5(): String = when {
+        status == WidgetStatus.SESI_BERAKHIR -> ""
+        isDataStale || lastCheckTimestamp <= 0L -> "Belum dicek"
+        else -> "Dicek ${formatTime(lastCheckTimestamp)}"
     }
 
-    fun getFooterRight1x3(): String {
-        if (lastCheckTimestamp <= 0L) return ""
-        return formatTime(lastCheckTimestamp)
+    fun getFooterRight1x3(): String = when {
+        status == WidgetStatus.SESI_BERAKHIR -> ""
+        isDataStale || lastCheckTimestamp <= 0L -> "--:--"
+        else -> formatTime(lastCheckTimestamp)
     }
 
     fun isSubtextWarning(): Boolean {
@@ -254,7 +256,8 @@ data class WidgetDataSnapshot(
                 attendanceStatus = effectiveStatus,
                 pendingCount = prefs.getPendingMentorReviewCount(),
                 thresholdDays = settings.mentorReviewThresholdDays,
-                lastCheckTimestamp = if (isDataStale) 0L else lastCheckTime,
+                lastCheckTimestamp = lastCheckTime,
+                isDataStale = isDataStale,
                 reminderEnabled = settings.isEnabled,
                 reminderStartHour = settings.startHour,
                 reminderIntervalMinutes = settings.intervalMinutes,
@@ -271,6 +274,7 @@ data class WidgetDataSnapshot(
             pendingCount: Int,
             thresholdDays: Int,
             lastCheckTimestamp: Long = 0L,
+            isDataStale: Boolean = false,
             reminderEnabled: Boolean = true,
             reminderStartHour: Int = 16,
             reminderIntervalMinutes: Int = 15,
@@ -289,6 +293,7 @@ data class WidgetDataSnapshot(
                     isMentorOverdue = false,
                     thresholdDays = thresholdDays.coerceIn(1, 5),
                     lastCheckTimestamp = lastCheckTimestamp,
+                    isDataStale = isDataStale,
                     reminderEnabled = reminderEnabled,
                     reminderStartHour = reminderStartHour,
                     reminderIntervalMinutes = reminderIntervalMinutes,
@@ -332,6 +337,7 @@ data class WidgetDataSnapshot(
                 isMentorOverdue = isOverdue,
                 thresholdDays = effectiveThreshold,
                 lastCheckTimestamp = lastCheckTimestamp,
+                isDataStale = isDataStale,
                 reminderEnabled = reminderEnabled,
                 reminderStartHour = reminderStartHour,
                 reminderIntervalMinutes = reminderIntervalMinutes,
