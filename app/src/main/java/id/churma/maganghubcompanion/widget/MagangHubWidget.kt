@@ -361,73 +361,28 @@ private fun WidgetLayout1x5(
     openAppAction: Action
 ) {
     val hasActionButton = data.showActionButton()
-    val contentModifier = if (hasActionButton) {
-        GlanceModifier
-            .defaultWeight()
-            .fillMaxHeight()
-            .clickable(openAppAction)
-    } else {
-        GlanceModifier.fillMaxWidth()
-    }
 
-    if (hasActionButton) {
-        Row(
-            modifier = GlanceModifier
-                .fillMaxSize()
-                .padding(horizontal = 14.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(
-                modifier = contentModifier,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    modifier = GlanceModifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    WidgetAccentBar(color = colors.accentBar, isFullWidth = true)
-                    Spacer(modifier = GlanceModifier.width(10.dp))
-                    WidgetHeader(
-                        data = data,
-                        colors = colors,
-                        isFullWidth = true,
-                        modifier = GlanceModifier.defaultWeight()
-                    )
-                    WidgetStatusRight(data = data, colors = colors)
-                }
-
-                Spacer(modifier = GlanceModifier.height(6.dp))
-                WidgetDivider(color = colors.footerDivider)
-                Spacer(modifier = GlanceModifier.height(5.dp))
-
-                WidgetFooter(
-                    leftText = data.getFooterLeft1x5(),
-                    rightText = data.getFooterRight1x5(),
-                    textColor = colors.footerText,
-                    isFullWidth = true
-                )
-            }
-
-            Spacer(modifier = GlanceModifier.width(8.dp))
-
-            WidgetActionButton(
-                colors = colors,
-                isSesiBerakhir = data.status == WidgetStatus.SESI_BERAKHIR,
-                action = actionButtonAction,
-                isFullWidth = true
-            )
+    Row(
+        modifier = GlanceModifier
+            .fillMaxSize()
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        val columnModifier = if (hasActionButton) {
+            GlanceModifier
+                .defaultWeight()
+                .fillMaxHeight()
+                .clickable(openAppAction)
+        } else {
+            GlanceModifier.defaultWeight()
         }
-    } else {
+
         Column(
-            modifier = GlanceModifier
-                .fillMaxSize()
-                .padding(horizontal = 14.dp, vertical = 8.dp),
+            modifier = columnModifier,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Row(
-                modifier = GlanceModifier
-                    .fillMaxWidth()
-                    .height(48.dp),
+                modifier = GlanceModifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 WidgetAccentBar(color = colors.accentBar, isFullWidth = true)
@@ -452,6 +407,16 @@ private fun WidgetLayout1x5(
                 isFullWidth = true
             )
         }
+
+        if (hasActionButton) {
+            Spacer(modifier = GlanceModifier.width(8.dp))
+            WidgetActionButton(
+                colors = colors,
+                isSesiBerakhir = data.status == WidgetStatus.SESI_BERAKHIR,
+                action = actionButtonAction,
+                isFullWidth = true
+            )
+        }
     }
 }
 
@@ -463,66 +428,24 @@ private fun WidgetLayout1x3(
     openAppAction: Action
 ) {
     val hasActionButton = data.showActionButton()
-    val contentModifier = if (hasActionButton) {
-        GlanceModifier
-            .defaultWeight()
-            .fillMaxHeight()
-            .clickable(openAppAction)
-    } else {
-        GlanceModifier.fillMaxWidth()
-    }
 
-    if (hasActionButton) {
-        Row(
-            modifier = GlanceModifier
-                .fillMaxSize()
-                .padding(horizontal = 10.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(
-                modifier = contentModifier,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    modifier = GlanceModifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    WidgetAccentBar(color = colors.accentBar, isFullWidth = false)
-                    Spacer(modifier = GlanceModifier.width(7.dp))
-                    WidgetHeader(
-                        data = data,
-                        colors = colors,
-                        isFullWidth = false,
-                        modifier = GlanceModifier.defaultWeight()
-                    )
-                }
-
-                Spacer(modifier = GlanceModifier.height(5.dp))
-                WidgetDivider(color = colors.footerDivider)
-                Spacer(modifier = GlanceModifier.height(4.dp))
-
-                WidgetFooter(
-                    leftText = data.getFooterLeft1x3(),
-                    rightText = data.getFooterRight1x3(),
-                    textColor = colors.footerText,
-                    isFullWidth = false
-                )
-            }
-
-            Spacer(modifier = GlanceModifier.width(4.dp))
-
-            WidgetActionButton(
-                colors = colors,
-                isSesiBerakhir = data.status == WidgetStatus.SESI_BERAKHIR,
-                action = actionButtonAction,
-                isFullWidth = false
-            )
+    Row(
+        modifier = GlanceModifier
+            .fillMaxSize()
+            .padding(horizontal = 10.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        val columnModifier = if (hasActionButton) {
+            GlanceModifier
+                .defaultWeight()
+                .fillMaxHeight()
+                .clickable(openAppAction)
+        } else {
+            GlanceModifier.defaultWeight()
         }
-    } else {
+
         Column(
-            modifier = GlanceModifier
-                .fillMaxSize()
-                .padding(horizontal = 10.dp, vertical = 7.dp),
+            modifier = columnModifier,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Row(
@@ -547,6 +470,16 @@ private fun WidgetLayout1x3(
                 leftText = data.getFooterLeft1x3(),
                 rightText = data.getFooterRight1x3(),
                 textColor = colors.footerText,
+                isFullWidth = false
+            )
+        }
+
+        if (hasActionButton) {
+            Spacer(modifier = GlanceModifier.width(4.dp))
+            WidgetActionButton(
+                colors = colors,
+                isSesiBerakhir = data.status == WidgetStatus.SESI_BERAKHIR,
+                action = actionButtonAction,
                 isFullWidth = false
             )
         }

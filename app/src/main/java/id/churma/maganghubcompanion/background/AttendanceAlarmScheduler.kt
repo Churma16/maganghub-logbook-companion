@@ -256,7 +256,7 @@ object AttendanceAlarmScheduler {
         deviceSeedMinutes: Int = 0
     ): ZonedDateTime {
         val todayDate = nowWib.toLocalDate()
-        val startHour = settings.startHour
+        val startHour = settings.startHour.coerceIn(0, 23)
         val endHour = settings.endHour
         val rawInterval = if (settings.intervalMinutes > 0) settings.intervalMinutes else 30
         val clampedJitter = jitterMinutes.coerceIn(-3, 3)
