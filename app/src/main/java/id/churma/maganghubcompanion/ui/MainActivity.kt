@@ -44,6 +44,7 @@ import id.churma.maganghubcompanion.MagangHubApp
 import id.churma.maganghubcompanion.data.model.LegalDocumentType
 import id.churma.maganghubcompanion.data.model.ThemeMode
 import id.churma.maganghubcompanion.background.AttendanceAlarmScheduler
+import id.churma.maganghubcompanion.background.AttendanceCheckWorker
 import id.churma.maganghubcompanion.background.NotificationHelper
 import id.churma.maganghubcompanion.ui.screens.DashboardScreen
 import id.churma.maganghubcompanion.ui.screens.FeedbackBottomSheet
@@ -84,8 +85,9 @@ class MainActivity : ComponentActivity() {
         // Request runtime permission for notifications on Android 13+ (API 33+)
         requestNotificationPermissionIfNeeded()
 
-        // Ensure background alarm schedule is active
+        // Ensure background alarm schedule and periodic checks are active
         AttendanceAlarmScheduler.scheduleNextAlarm(applicationContext)
+        AttendanceCheckWorker.enqueuePeriodicCheck(applicationContext)
 
         // Handle entry point triggers (e.g. opened from home screen widget) only on fresh start
         if (savedInstanceState == null) {

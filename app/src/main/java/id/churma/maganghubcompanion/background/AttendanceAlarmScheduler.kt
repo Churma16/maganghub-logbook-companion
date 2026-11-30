@@ -256,26 +256,45 @@ object AttendanceAlarmScheduler {
         deviceSeedMinutes: Int = 0
     ): ZonedDateTime {
         val todayDate = nowWib.toLocalDate()
-        val startHour = settings.startHour
+        val startHour = settings.startHour.coerceIn(0, 23)
         val endHour = settings.endHour
         val rawInterval = if (settings.intervalMinutes > 0) settings.intervalMinutes else 30
         val clampedJitter = jitterMinutes.coerceIn(-3, 3)
         val effectiveInterval = (rawInterval + clampedJitter).coerceAtLeast(10)
         val clampedSeed = deviceSeedMinutes.coerceIn(0, 7)
 
-        val tomorrowStart = ZonedDateTime.of(
+        val morningHour = settings.workStartHour.coerceIn(0, 23)
+        val morningMinute = settings.workStartMinute.coerceIn(0, 59)
+        val isMorningActive = settings.morningReminderEnabled && morningHour < startHour
+
+        val morningToday = ZonedDateTime.of(
+            todayDate,
+            LocalTime.of(morningHour, (morningMinute + clampedSeed).coerceIn(0, 59)),
+            ZONE_WIB
+        )
+
+        val tomorrowMorning = ZonedDateTime.of(
             todayDate.plusDays(1),
-            LocalTime.of(startHour, clampedSeed),
+            if (isMorningActive) {
+                LocalTime.of(morningHour, (morningMinute + clampedSeed).coerceIn(0, 59))
+            } else {
+                LocalTime.of(startHour, clampedSeed)
+            },
             ZONE_WIB
         )
 
         if (hasAttendedToday) {
-            return tomorrowStart
+            return tomorrowMorning
         }
 
         val currentHour = nowWib.hour
+        val isBeforeMorning = isMorningActive && nowWib.isBefore(morningToday)
+
         return when {
-            // Before reminder window (e.g. 08:00 WIB): schedule for startHour + deviceSeed WIB today
+            // Before morning check (e.g. 06:00 WIB before 08:00 WIB): schedule for morning today
+            isBeforeMorning -> morningToday
+
+            // Before reminder window (e.g. 08:00 - 15:59 WIB): schedule for startHour + deviceSeed WIB today
             currentHour < startHour -> {
                 ZonedDateTime.of(
                     todayDate,
@@ -287,13 +306,13 @@ object AttendanceAlarmScheduler {
             currentHour < endHour -> {
                 val nextTrigger = nowWib.plusMinutes(effectiveInterval.toLong())
                 if (nextTrigger.toLocalDate() != todayDate || nextTrigger.hour >= endHour) {
-                    tomorrowStart
+                    tomorrowMorning
                 } else {
                     nextTrigger
                 }
             }
-            // Past reminder window (after midnight / >= endHour): schedule for tomorrow
-            else -> tomorrowStart
+            // Past reminder window (after midnight / >= endHour): schedule for tomorrow morning
+            else -> tomorrowMorning
         }
     }
 

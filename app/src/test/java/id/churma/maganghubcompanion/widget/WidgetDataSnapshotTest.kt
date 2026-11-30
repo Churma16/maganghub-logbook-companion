@@ -451,14 +451,38 @@ class WidgetDataSnapshotTest {
             pendingMentorCount = 0,
             isMentorOverdue = false,
             lastCheckTimestamp = cal.timeInMillis,
+            isDataStale = false,
             themeMode = ThemeMode.SYSTEM
         )
         assertEquals("Dicek 23:30", snapshotWithTime.getFooterRight1x5())
         assertEquals("23:30", snapshotWithTime.getFooterRight1x3())
 
+        // Consistent across all states: SEDANG_BEKERJA, HARI_LIBUR, BELUM_ABSEN
+        val snapshotBekerja = snapshotWithTime.copy(status = WidgetStatus.SEDANG_BEKERJA)
+        assertEquals("Dicek 23:30", snapshotBekerja.getFooterRight1x5())
+        assertEquals("23:30", snapshotBekerja.getFooterRight1x3())
+
+        val snapshotLibur = snapshotWithTime.copy(status = WidgetStatus.HARI_LIBUR)
+        assertEquals("Dicek 23:30", snapshotLibur.getFooterRight1x5())
+        assertEquals("23:30", snapshotLibur.getFooterRight1x3())
+
+        val snapshotBelum = snapshotWithTime.copy(status = WidgetStatus.BELUM_ABSEN)
+        assertEquals("Dicek 23:30", snapshotBelum.getFooterRight1x5())
+        assertEquals("23:30", snapshotBelum.getFooterRight1x3())
+
+        // Zero timestamp or stale data returns "Belum dicek" / "--:--"
         val snapshotZeroTime = snapshotWithTime.copy(lastCheckTimestamp = 0L)
-        assertEquals("", snapshotZeroTime.getFooterRight1x5())
-        assertEquals("", snapshotZeroTime.getFooterRight1x3())
+        assertEquals("Belum dicek", snapshotZeroTime.getFooterRight1x5())
+        assertEquals("--:--", snapshotZeroTime.getFooterRight1x3())
+
+        val snapshotStale = snapshotWithTime.copy(isDataStale = true)
+        assertEquals("Belum dicek", snapshotStale.getFooterRight1x5())
+        assertEquals("--:--", snapshotStale.getFooterRight1x3())
+
+        // SESI_BERAKHIR returns empty string
+        val snapshotSesiBerakhir = snapshotWithTime.copy(status = WidgetStatus.SESI_BERAKHIR)
+        assertEquals("", snapshotSesiBerakhir.getFooterRight1x5())
+        assertEquals("", snapshotSesiBerakhir.getFooterRight1x3())
     }
 
     @Test
