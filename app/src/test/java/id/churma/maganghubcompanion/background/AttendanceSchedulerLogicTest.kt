@@ -146,7 +146,7 @@ class AttendanceSchedulerLogicTest {
     fun testNextAlarmCalculation_ClampedJitterAndSeed() {
         val today = LocalDate.of(2026, 11, 24)
         val morningTime = ZonedDateTime.of(today, LocalTime.of(8, 0), zoneWib)
-        val settings = ReminderSettings(startHour = 16, endHour = 24, intervalMinutes = 30)
+        val settings = ReminderSettings(morningReminderEnabled = false, startHour = 16, endHour = 24, intervalMinutes = 30)
 
         // Device seed > 7 should clamp to 7
         val triggerClampedSeed = AttendanceAlarmScheduler.calculateNextTriggerTime(
@@ -156,6 +156,23 @@ class AttendanceSchedulerLogicTest {
             deviceSeedMinutes = 20
         )
         assertEquals(16, triggerClampedSeed.hour)
+        assertEquals(7, triggerClampedSeed.minute)
+    }
+
+    @Test
+    fun testNextAlarmCalculation_ClampedSeedForMorningCheck() {
+        val today = LocalDate.of(2026, 11, 24)
+        val earlyTime = ZonedDateTime.of(today, LocalTime.of(6, 0), zoneWib)
+        val settings = ReminderSettings(morningReminderEnabled = true, workStartHour = 8, startHour = 16, endHour = 24, intervalMinutes = 30)
+
+        // Device seed > 7 should clamp to 7 on morning check
+        val triggerClampedSeed = AttendanceAlarmScheduler.calculateNextTriggerTime(
+            nowWib = earlyTime,
+            hasAttendedToday = false,
+            settings = settings,
+            deviceSeedMinutes = 20
+        )
+        assertEquals(8, triggerClampedSeed.hour)
         assertEquals(7, triggerClampedSeed.minute)
     }
 

@@ -100,11 +100,13 @@ class MagangHubWidget : GlanceAppWidget() {
                 Box(
                     modifier = innerCardModifier
                 ) {
-                    if (isFullWidth) {
-                        WidgetLayout1x5(snapshot, colors, actionButtonAction, openAppAction)
-                    } else {
-                        WidgetLayout1x3(snapshot, colors, actionButtonAction, openAppAction)
-                    }
+                    WidgetLayoutContent(
+                        data = snapshot,
+                        colors = colors,
+                        actionButtonAction = actionButtonAction,
+                        openAppAction = openAppAction,
+                        isFullWidth = isFullWidth
+                    )
                 }
             }
         }
@@ -350,22 +352,26 @@ private fun WidgetStatusRight(
 }
 
 // =========================================================================
-// Layout Responsive Containers
+// Layout Responsive Container
 // =========================================================================
 
 @androidx.compose.runtime.Composable
-private fun WidgetLayout1x5(
+private fun WidgetLayoutContent(
     data: WidgetDataSnapshot,
     colors: WidgetColorTokens,
     actionButtonAction: Action,
-    openAppAction: Action
+    openAppAction: Action,
+    isFullWidth: Boolean
 ) {
     val hasActionButton = data.showActionButton()
 
     Row(
         modifier = GlanceModifier
             .fillMaxSize()
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .padding(
+                horizontal = if (isFullWidth) 14.dp else 10.dp,
+                vertical = if (isFullWidth) 8.dp else 7.dp
+            ),
         verticalAlignment = Alignment.CenterVertically
     ) {
         val columnModifier = if (hasActionButton) {
@@ -385,102 +391,38 @@ private fun WidgetLayout1x5(
                 modifier = GlanceModifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                WidgetAccentBar(color = colors.accentBar, isFullWidth = true)
-                Spacer(modifier = GlanceModifier.width(10.dp))
+                WidgetAccentBar(color = colors.accentBar, isFullWidth = isFullWidth)
+                Spacer(modifier = GlanceModifier.width(if (isFullWidth) 10.dp else 7.dp))
                 WidgetHeader(
                     data = data,
                     colors = colors,
-                    isFullWidth = true,
+                    isFullWidth = isFullWidth,
                     modifier = GlanceModifier.defaultWeight()
                 )
-                WidgetStatusRight(data = data, colors = colors)
+                if (isFullWidth) {
+                    WidgetStatusRight(data = data, colors = colors)
+                }
             }
 
-            Spacer(modifier = GlanceModifier.height(6.dp))
+            Spacer(modifier = GlanceModifier.height(if (isFullWidth) 6.dp else 5.dp))
             WidgetDivider(color = colors.footerDivider)
-            Spacer(modifier = GlanceModifier.height(5.dp))
+            Spacer(modifier = GlanceModifier.height(if (isFullWidth) 5.dp else 4.dp))
 
             WidgetFooter(
-                leftText = data.getFooterLeft1x5(),
-                rightText = data.getFooterRight1x5(),
+                leftText = if (isFullWidth) data.getFooterLeft1x5() else data.getFooterLeft1x3(),
+                rightText = if (isFullWidth) data.getFooterRight1x5() else data.getFooterRight1x3(),
                 textColor = colors.footerText,
-                isFullWidth = true
+                isFullWidth = isFullWidth
             )
         }
 
         if (hasActionButton) {
-            Spacer(modifier = GlanceModifier.width(8.dp))
+            Spacer(modifier = GlanceModifier.width(if (isFullWidth) 8.dp else 4.dp))
             WidgetActionButton(
                 colors = colors,
                 isSesiBerakhir = data.status == WidgetStatus.SESI_BERAKHIR,
                 action = actionButtonAction,
-                isFullWidth = true
-            )
-        }
-    }
-}
-
-@androidx.compose.runtime.Composable
-private fun WidgetLayout1x3(
-    data: WidgetDataSnapshot,
-    colors: WidgetColorTokens,
-    actionButtonAction: Action,
-    openAppAction: Action
-) {
-    val hasActionButton = data.showActionButton()
-
-    Row(
-        modifier = GlanceModifier
-            .fillMaxSize()
-            .padding(horizontal = 10.dp, vertical = 7.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        val columnModifier = if (hasActionButton) {
-            GlanceModifier
-                .defaultWeight()
-                .fillMaxHeight()
-                .clickable(openAppAction)
-        } else {
-            GlanceModifier.defaultWeight()
-        }
-
-        Column(
-            modifier = columnModifier,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(
-                modifier = GlanceModifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                WidgetAccentBar(color = colors.accentBar, isFullWidth = false)
-                Spacer(modifier = GlanceModifier.width(7.dp))
-                WidgetHeader(
-                    data = data,
-                    colors = colors,
-                    isFullWidth = false,
-                    modifier = GlanceModifier.defaultWeight()
-                )
-            }
-
-            Spacer(modifier = GlanceModifier.height(5.dp))
-            WidgetDivider(color = colors.footerDivider)
-            Spacer(modifier = GlanceModifier.height(4.dp))
-
-            WidgetFooter(
-                leftText = data.getFooterLeft1x3(),
-                rightText = data.getFooterRight1x3(),
-                textColor = colors.footerText,
-                isFullWidth = false
-            )
-        }
-
-        if (hasActionButton) {
-            Spacer(modifier = GlanceModifier.width(4.dp))
-            WidgetActionButton(
-                colors = colors,
-                isSesiBerakhir = data.status == WidgetStatus.SESI_BERAKHIR,
-                action = actionButtonAction,
-                isFullWidth = false
+                isFullWidth = isFullWidth
             )
         }
     }
