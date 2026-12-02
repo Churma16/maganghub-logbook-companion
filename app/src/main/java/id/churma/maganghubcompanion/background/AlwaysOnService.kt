@@ -34,21 +34,7 @@ class AlwaysOnService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val prefs = (applicationContext as? MagangHubApp)?.encryptedPreferences
-        val shouldRun = if (prefs != null) {
-            shouldStartService(
-                alwaysOnEnabled = prefs.getReminderSettings().alwaysOnServiceEnabled,
-                hasCredentials = prefs.hasCredentials()
-            )
-        } else {
-            false
-        }
-
-        if (!shouldRun) {
-            stopSelf()
-            return START_NOT_STICKY
-        }
-
+        // Always satisfy startForegroundService() contract before any early stopSelf()
         val notification = NotificationHelper.buildAlwaysOnNotification(
             applicationContext,
             WidgetDataSnapshot.fromPreferences(applicationContext)
@@ -62,8 +48,25 @@ class AlwaysOnService : Service() {
         } else {
             startForeground(NotificationHelper.NOTIFICATION_ID_ALWAYS_ON, notification)
         }
-        isRunning = true
 
+        val prefs = (applicationContext as? MagangHubApp)?.encryptedPreferences
+        val shouldRun = if (prefs != null) {
+            shouldStartService(
+                alwaysOnEnabled = prefs.getReminderSettings().alwaysOnServiceEnabled,
+                hasCredentials = prefs.hasCredentials()
+            )
+        } else {
+            false
+        }
+
+        if (!shouldRun) {
+            isRunning = false
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        isRunning = true
         startPeriodicLoop()
         return START_STICKY
     }
@@ -140,30 +143,16 @@ class AlwaysOnService : Service() {
                 alwaysOnEnabled = prefs.getReminderSettings().alwaysOnServiceEnabled,
                 hasCredentials = prefs.hasCredentials()
             )
-            if (shouldRun) {
-                start(appContext)
-            } else {
-                stop(appContext)
-            }
-        }
-
-        fun start(context: Context) {
-            val appContext = context.applicationContext ?: context
+            val intent = Intent(appContext, AlwaysOnService::class.java)
             try {
-                val intent = Intent(appContext, AlwaysOnService::class.java)
-                ContextCompat.startForegroundService(appContext, intent)
+                if (shouldRun) {
+                    ContextCompat.startForegroundService(appContext, intent)
+                } else {
+                    appContext.stopService(intent)
+                }
             } catch (e: Exception) {
                 // On Android 12+, background start without battery exemption throws ForegroundServiceStartNotAllowedException
-                Log.w(TAG, "Unable to start AlwaysOnService in current state", e)
-            }
-        }
-
-        fun stop(context: Context) {
-            val appContext = context.applicationContext ?: context
-            try {
-                appContext.stopService(Intent(appContext, AlwaysOnService::class.java))
-            } catch (e: Exception) {
-                Log.w(TAG, "Unable to stop AlwaysOnService", e)
+                Log.w(TAG, "Unable to sync AlwaysOnService state (shouldRun=$shouldRun)", e)
             }
         }
     }
