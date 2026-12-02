@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.util.Log
+import id.churma.maganghubcompanion.widget.AttendanceWidgetHelper
 
 /**
  * Reschedules AlarmManager exact alarms and registers WorkManager periodic safety net
@@ -28,6 +29,8 @@ class BootReceiver : BroadcastReceiver() {
                 NotificationHelper.createNotificationChannels(context)
                 AttendanceAlarmScheduler.scheduleNextAlarm(context)
                 AttendanceCheckWorker.enqueuePeriodicCheck(context)
+                AttendanceWidgetHelper.updateWidgetAsync(context)
+                AlwaysOnService.syncState(context)
             }
             else -> {
                 Log.d(TAG, "Ignored broadcast action: $action")

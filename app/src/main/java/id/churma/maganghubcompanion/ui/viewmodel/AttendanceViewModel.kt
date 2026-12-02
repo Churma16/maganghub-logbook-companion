@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import id.churma.maganghubcompanion.BuildConfig
 import id.churma.maganghubcompanion.MagangHubApp
+import id.churma.maganghubcompanion.background.AlwaysOnService
 import id.churma.maganghubcompanion.background.AttendanceAlarmScheduler
 import id.churma.maganghubcompanion.background.NotificationHelper
 import id.churma.maganghubcompanion.data.model.AttendanceCheckResult
@@ -82,6 +83,14 @@ class AttendanceViewModel(
     private fun triggerWidgetUpdate() {
         try {
             AttendanceWidgetHelper.updateWidgetAsync(MagangHubApp.instance)
+        } catch (_: Throwable) {
+            // Safe when running unit tests without application context
+        }
+    }
+
+    private fun syncAlwaysOnService() {
+        try {
+            AlwaysOnService.syncState(MagangHubApp.instance.applicationContext)
         } catch (_: Throwable) {
             // Safe when running unit tests without application context
         }
@@ -207,6 +216,7 @@ class AttendanceViewModel(
                     }
                     // Event-driven instant widget update to drop SESI_BERAKHIR immediately
                     triggerWidgetUpdate()
+                    syncAlwaysOnService()
                     // Immediately check attendance
                     checkAttendanceNow(silent = false)
                 },
@@ -242,6 +252,7 @@ class AttendanceViewModel(
             }
             updateNextReminderString()
             triggerWidgetUpdate()
+            syncAlwaysOnService()
         }
     }
 
@@ -254,6 +265,7 @@ class AttendanceViewModel(
             _uiState.update { it.copy(reminderSettings = settings) }
             updateNextReminderString()
             triggerWidgetUpdate()
+            syncAlwaysOnService()
             try {
                 AttendanceAlarmScheduler.scheduleNextAlarm(MagangHubApp.instance.applicationContext)
             } catch (_: Exception) {

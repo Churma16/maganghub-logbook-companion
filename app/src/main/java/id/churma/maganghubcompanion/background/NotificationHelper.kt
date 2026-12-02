@@ -1,5 +1,6 @@
 package id.churma.maganghubcompanion.background
 
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -16,6 +17,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import id.churma.maganghubcompanion.R
 import id.churma.maganghubcompanion.ui.MainActivity
+import id.churma.maganghubcompanion.widget.WidgetDataSnapshot
 import java.time.Duration
 import java.time.ZonedDateTime
 
@@ -25,12 +27,14 @@ object NotificationHelper {
     const val CHANNEL_CONFIRMATION_ID = "channel_maganghub_confirmation"
     const val CHANNEL_SYSTEM_ID = "channel_maganghub_system"
     const val CHANNEL_MENTOR_REMINDER_ID = "channel_maganghub_mentor_reminder"
+    const val CHANNEL_ALWAYS_ON_ID = "channel_maganghub_always_on"
 
     const val NOTIFICATION_ID_REMINDER = 1001
     const val NOTIFICATION_ID_CONFIRMATION = 1002
     const val NOTIFICATION_ID_AUTH_ALERT = 1003
     const val NOTIFICATION_ID_MENTOR_REMINDER = 1004
     const val NOTIFICATION_ID_MENTOR_APPROVAL = 1005
+    const val NOTIFICATION_ID_ALWAYS_ON = 1006
 
     const val ACTION_CHECK_NOW = "id.churma.maganghubcompanion.ACTION_CHECK_NOW"
     const val ACTION_SNOOZE_30 = "id.churma.maganghubcompanion.ACTION_SNOOZE_30"
@@ -162,8 +166,20 @@ object NotificationHelper {
             lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
         }
 
+        val alwaysOnChannel = NotificationChannel(
+            CHANNEL_ALWAYS_ON_ID,
+            "Layanan Always-On",
+            NotificationManager.IMPORTANCE_MIN
+        ).apply {
+            description = "Notifikasi senyap permanen untuk menjaga sinkronisasi & widget tetap aktif"
+            setShowBadge(false)
+            enableLights(false)
+            enableVibration(false)
+            setSound(null, null)
+        }
+
         notificationManager.createNotificationChannels(
-            listOf(reminderChannel, confirmationChannel, systemChannel, mentorReminderChannel)
+            listOf(reminderChannel, confirmationChannel, systemChannel, mentorReminderChannel, alwaysOnChannel)
         )
     }
 
@@ -521,5 +537,67 @@ object NotificationHelper {
         try {
             NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID_REMINDER)
         } catch (e: Exception) {}
+    }
+
+    /**
+     * Builds the silent ongoing notification for the optional Always-On foreground service,
+     * reusing WidgetDataSnapshot copy so dashboard/widget/notification stay consistent.
+     */
+    fun buildAlwaysOnNotification(context: Context, snapshot: WidgetDataSnapshot): Notification {
+        createNotificationChannels(context)
+
+        val openAppIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val openAppPendingIntent = PendingIntent.getActivity(
+            context,
+            9,
+            openAppIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val checkNowIntent = Intent(context, AttendanceAlarmReceiver::class.java).apply {
+            action = ACTION_CHECK_NOW
+        }
+        val checkNowPendingIntent = PendingIntent.getBroadcast(
+            context,
+            10,
+            checkNowIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val title = "Logbook: ${snapshot.getTitle1x5()}"
+        val footerTime = snapshot.getFooterRight1x5()
+        val body = if (footerTime.isNotBlank()) {
+            "${snapshot.getSubtext1x5()} • $footerTime"
+        } else {
+            snapshot.getSubtext1x5()
+        }
+
+        return NotificationCompat.Builder(context, CHANNEL_ALWAYS_ON_ID)
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setPriority(NotificationCompat.PRIORITY_MIN)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setOngoing(true)
+            .setSilent(true)
+            .setOnlyAlertOnce(true)
+            .setShowWhen(false)
+            .setContentIntent(openAppPendingIntent)
+            .addAction(0, "Cek Sekarang", checkNowPendingIntent)
+            .build()
+    }
+
+    /**
+     * Updates the ongoing Always-On notification if permission allows.
+     */
+    fun updateAlwaysOnNotification(context: Context, snapshot: WidgetDataSnapshot) {
+        try {
+            NotificationManagerCompat.from(context)
+                .notify(NOTIFICATION_ID_ALWAYS_ON, buildAlwaysOnNotification(context, snapshot))
+        } catch (_: SecurityException) {
+            // POST_NOTIFICATIONS permission not granted
+        }
     }
 }

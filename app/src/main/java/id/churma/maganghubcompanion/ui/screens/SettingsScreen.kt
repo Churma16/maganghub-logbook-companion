@@ -4,9 +4,11 @@ import id.churma.maganghubcompanion.BuildConfig
 import id.churma.maganghubcompanion.data.model.ThemeMode
 import id.churma.maganghubcompanion.data.model.UpdateCheckState
 
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import android.widget.Toast
@@ -490,6 +492,67 @@ fun SettingsScreen(
                         Text(
                             text = "Izinkan",
                             color = PureWhite,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider(
+                color = cardBorderColor,
+                thickness = 1.dp,
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                ReminderToggleRow(
+                    title = "Mode Always-On (Foreground Service)",
+                    subtitle = "Menjaga sinkronisasi & widget tetap aktif lewat notifikasi senyap permanen (sedikit lebih boros baterai)",
+                    checked = settings.alwaysOnServiceEnabled,
+                    isDark = isDark,
+                    onCheckedChange = { checked ->
+                        onUpdateReminderSettings(settings.copy(alwaysOnServiceEnabled = checked))
+                        val msg = if (checked) {
+                            if (!isIgnoringBatteryOptimizations) {
+                                "Always-On aktif. Izinkan baterai 'Tidak Dibatasi' agar tetap jalan setelah restart."
+                            } else {
+                                "Mode Always-On diaktifkan"
+                            }
+                        } else {
+                            "Mode Always-On dinonaktifkan"
+                        }
+                        showFeedbackToast(msg)
+                    }
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = "Autostart HP (Xiaomi/Oppo/Vivo)",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Buka pengaturan izin mulai otomatis agar app tidak dibekukan sistem",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = { openOemAutoStartSettings(context) },
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text(
+                            text = "Buka",
                             fontWeight = FontWeight.SemiBold
                         )
                     }
@@ -1463,5 +1526,43 @@ private fun SettingsSliderRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
             )
         }
+    }
+}
+
+private fun openOemAutoStartSettings(context: Context) {
+    val oemIntents = listOf(
+        Intent().setComponent(ComponentName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity")),
+        Intent().setComponent(ComponentName("com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity")),
+        Intent().setComponent(ComponentName("com.oplus.safecenter", "com.oplus.safecenter.permission.startup.StartupAppListActivity")),
+        Intent().setComponent(ComponentName("com.oppo.safe", "com.oppo.safe.permission.startup.StartupAppListActivity")),
+        Intent().setComponent(ComponentName("com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity")),
+        Intent().setComponent(ComponentName("com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.BgStartUpManagerActivity")),
+        Intent().setComponent(ComponentName("com.asus.mobilemanager", "com.asus.mobilemanager.autostart.AutoStartActivity")),
+        Intent().setComponent(ComponentName("com.transsion.phonemanager", "com.itel.autobootmanager.activity.AutoBootMgrActivity"))
+    )
+
+    for (intent in oemIntents) {
+        try {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (context.packageManager.resolveActivity(intent, 0) != null) {
+                context.startActivity(intent)
+                return
+            }
+        } catch (_: Exception) {
+            // Try next OEM intent
+        }
+    }
+
+    // Graceful fallback to standard App Info screen
+    try {
+        val appInfoIntent = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.parse("package:${context.packageName}")
+        ).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(appInfoIntent)
+    } catch (_: Exception) {
+        Toast.makeText(context, "Buka Pengaturan HP > Aplikasi untuk mengatur Autostart", Toast.LENGTH_SHORT).show()
     }
 }
