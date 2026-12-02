@@ -6,7 +6,6 @@ import android.content.Context
 import android.content.Intent
 import android.util.Log
 import androidx.glance.appwidget.updateAll
-import id.churma.maganghubcompanion.MagangHubApp
 import id.churma.maganghubcompanion.background.AlwaysOnService
 import id.churma.maganghubcompanion.background.NotificationHelper
 import kotlinx.coroutines.CoroutineScope
@@ -51,14 +50,9 @@ object AttendanceWidgetHelper {
             Log.e(TAG, "Failed to dispatch explicit update broadcast", e)
         }
 
-        // 3. Keep optional Always-On notification in sync with latest widget snapshot
+        // 3. Keep optional Always-On notification in sync only while AlwaysOnService is actually running
         try {
-            val prefs = (appContext as? MagangHubApp)?.encryptedPreferences
-            if (prefs != null && AlwaysOnService.shouldStartService(
-                    alwaysOnEnabled = prefs.getReminderSettings().alwaysOnServiceEnabled,
-                    hasCredentials = prefs.hasCredentials()
-                )
-            ) {
+            if (AlwaysOnService.isRunning) {
                 NotificationHelper.updateAlwaysOnNotification(
                     appContext,
                     WidgetDataSnapshot.fromPreferences(appContext)

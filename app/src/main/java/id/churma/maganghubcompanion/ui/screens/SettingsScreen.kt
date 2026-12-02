@@ -8,7 +8,6 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import android.widget.Toast
@@ -1544,10 +1543,8 @@ private fun openOemAutoStartSettings(context: Context) {
     for (intent in oemIntents) {
         try {
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            if (context.packageManager.resolveActivity(intent, 0) != null) {
-                context.startActivity(intent)
-                return
-            }
+            context.startActivity(intent)
+            return
         } catch (_: Exception) {
             // Try next OEM intent
         }

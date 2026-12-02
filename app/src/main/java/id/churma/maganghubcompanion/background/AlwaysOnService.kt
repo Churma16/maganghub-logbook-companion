@@ -62,6 +62,7 @@ class AlwaysOnService : Service() {
         } else {
             startForeground(NotificationHelper.NOTIFICATION_ID_ALWAYS_ON, notification)
         }
+        isRunning = true
 
         startPeriodicLoop()
         return START_STICKY
@@ -83,7 +84,8 @@ class AlwaysOnService : Service() {
 
     private suspend fun runTick() {
         val prefs = (applicationContext as? MagangHubApp)?.encryptedPreferences ?: return
-        if (!shouldStartService(prefs.getReminderSettings().alwaysOnServiceEnabled, prefs.hasCredentials())) {
+        val settings = prefs.getReminderSettings()
+        if (!shouldStartService(settings.alwaysOnServiceEnabled, prefs.hasCredentials())) {
             stopSelf()
             return
         }
@@ -97,7 +99,6 @@ class AlwaysOnService : Service() {
             cachedDate = cachedHomeData?.date,
             cachedHasAttendance = cachedHomeData?.hasAttendance == true
         )
-        val settings = prefs.getReminderSettings()
         val isMentorDue = AttendanceRepositoryImpl.isMentorCheckDue(
             currentTimeMillis = System.currentTimeMillis(),
             lastCheckMillis = prefs.getLastMentorCheckTimestamp()
@@ -114,6 +115,7 @@ class AlwaysOnService : Service() {
     }
 
     override fun onDestroy() {
+        isRunning = false
         loopJob?.cancel()
         serviceScope.cancel()
         super.onDestroy()
@@ -122,6 +124,10 @@ class AlwaysOnService : Service() {
     companion object {
         private const val TAG = "AlwaysOnService"
         private const val TICK_INTERVAL_MS = 15 * 60 * 1000L
+
+        @Volatile
+        var isRunning: Boolean = false
+            private set
 
         fun shouldStartService(alwaysOnEnabled: Boolean, hasCredentials: Boolean): Boolean {
             return alwaysOnEnabled && hasCredentials
