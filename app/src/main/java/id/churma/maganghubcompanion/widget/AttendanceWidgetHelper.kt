@@ -6,6 +6,8 @@ import android.content.Context
 import android.content.Intent
 import android.util.Log
 import androidx.glance.appwidget.updateAll
+import id.churma.maganghubcompanion.background.AlwaysOnService
+import id.churma.maganghubcompanion.background.NotificationHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -46,6 +48,18 @@ object AttendanceWidgetHelper {
             }
         } catch (e: Exception) {
             Log.e(TAG, "Failed to dispatch explicit update broadcast", e)
+        }
+
+        // 3. Keep optional Always-On notification in sync only while AlwaysOnService is actually running
+        try {
+            if (AlwaysOnService.isRunning) {
+                NotificationHelper.updateAlwaysOnNotification(
+                    appContext,
+                    WidgetDataSnapshot.fromPreferences(appContext)
+                )
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to sync Always-On notification", e)
         }
     }
 }

@@ -13,6 +13,8 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
 
     <!-- Package visibility queries for external browser resolution on Android 11+ (API 30+) -->
     <queries>
@@ -88,6 +90,17 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/attendance_widget_info" />
         </receiver>
+
+        <!-- Optional Always-On Foreground Service for aggressive OEMs -->
+        <service
+            android:name=".background.AlwaysOnService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Optional persistent background attendance sync and home widget freshness." />
+        </service>
 
     </application>
 

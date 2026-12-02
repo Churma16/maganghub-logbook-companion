@@ -44,6 +44,7 @@ class EncryptedPreferences(
         private const val KEY_REMINDER_INTERVAL = "pref_reminder_interval"
         private const val KEY_REMINDER_SOUND = "pref_reminder_sound"
         private const val KEY_REMINDER_VIBRATION = "pref_reminder_vibration"
+        private const val KEY_ALWAYS_ON_SERVICE_ENABLED = "pref_always_on_service_enabled"
 
         private const val KEY_LOGIN_FAILURE_COUNT = "pref_login_failure_count"
         private const val KEY_DEVICE_JITTER_SEED = "pref_device_jitter_seed_minutes"
@@ -273,6 +274,7 @@ class EncryptedPreferences(
             .putInt(KEY_MENTOR_THRESHOLD, settings.mentorReviewThresholdDays)
             .putInt(KEY_MENTOR_INTERVAL, settings.mentorRepeatIntervalMinutes)
             .putLong(KEY_MENTOR_SNOOZED_UNTIL, settings.mentorSnoozedUntil)
+            .putBoolean(KEY_ALWAYS_ON_SERVICE_ENABLED, settings.alwaysOnServiceEnabled)
             .commit()
     }
 
@@ -291,7 +293,8 @@ class EncryptedPreferences(
             mentorReminderEnabled = prefs.getBoolean(KEY_MENTOR_REMINDER_ENABLED, true),
             mentorReviewThresholdDays = prefs.getInt(KEY_MENTOR_THRESHOLD, 5).coerceIn(1, 6),
             mentorRepeatIntervalMinutes = prefs.getInt(KEY_MENTOR_INTERVAL, 180),
-            mentorSnoozedUntil = prefs.getLong(KEY_MENTOR_SNOOZED_UNTIL, 0L)
+            mentorSnoozedUntil = prefs.getLong(KEY_MENTOR_SNOOZED_UNTIL, 0L),
+            alwaysOnServiceEnabled = prefs.getBoolean(KEY_ALWAYS_ON_SERVICE_ENABLED, false)
         )
     }
 

@@ -44,5 +44,6 @@ data class ReminderSettings(
     val mentorReminderEnabled: Boolean = true,
     val mentorReviewThresholdDays: Int = 5,
     val mentorRepeatIntervalMinutes: Int = 180,
-    val mentorSnoozedUntil: Long = 0L
+    val mentorSnoozedUntil: Long = 0L,
+    val alwaysOnServiceEnabled: Boolean = false
 )
