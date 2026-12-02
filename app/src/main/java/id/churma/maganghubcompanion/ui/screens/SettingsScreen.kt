@@ -508,20 +508,20 @@ fun SettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 ReminderToggleRow(
-                    title = "Mode Always-On (Foreground Service)",
-                    subtitle = "Menjaga sinkronisasi & widget tetap aktif lewat notifikasi senyap permanen (sedikit lebih boros baterai)",
+                    title = "Jaga widget tetap aktif",
+                    subtitle = "Widget terus diperbarui otomatis lewat notifikasi senyap di panel atas. Baterai sedikit lebih boros.",
                     checked = settings.alwaysOnServiceEnabled,
                     isDark = isDark,
                     onCheckedChange = { checked ->
                         onUpdateReminderSettings(settings.copy(alwaysOnServiceEnabled = checked))
                         val msg = if (checked) {
                             if (!isIgnoringBatteryOptimizations) {
-                                "Always-On aktif. Izinkan baterai 'Tidak Dibatasi' agar tetap jalan setelah restart."
+                                "Aktif. Pastikan izin baterai sudah 'Tidak Dibatasi' agar tetap jalan setelah HP restart."
                             } else {
-                                "Mode Always-On diaktifkan"
+                                "Pembaruan latar belakang diaktifkan"
                             }
                         } else {
-                            "Mode Always-On dinonaktifkan"
+                            "Pembaruan latar belakang dimatikan"
                         }
                         showFeedbackToast(msg)
                     }
@@ -534,13 +534,13 @@ fun SettingsScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                         Text(
-                            text = "Autostart HP (Xiaomi/Oppo/Vivo)",
+                            text = "Mulai otomatis (Autostart)",
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "Buka pengaturan izin mulai otomatis agar app tidak dibekukan sistem",
+                            text = "Aktifkan di pengaturan HP agar widget tidak berhenti sendiri saat aplikasi ditutup",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

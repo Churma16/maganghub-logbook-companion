@@ -168,10 +168,10 @@ object NotificationHelper {
 
         val alwaysOnChannel = NotificationChannel(
             CHANNEL_ALWAYS_ON_ID,
-            "Layanan Always-On",
+            "Pembaruan widget otomatis",
             NotificationManager.IMPORTANCE_MIN
         ).apply {
-            description = "Notifikasi senyap permanen untuk menjaga sinkronisasi & widget tetap aktif"
+            description = "Notifikasi senyap agar widget dan pengingat tetap berjalan di latar belakang"
             setShowBadge(false)
             enableLights(false)
             enableVibration(false)
