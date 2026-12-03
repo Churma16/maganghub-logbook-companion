@@ -8,7 +8,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -90,7 +89,7 @@ fun ActivityLogScreen(
 
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
-    val isDark = isSystemInDarkTheme() || MaterialTheme.colorScheme.background.red < 0.2f
+    val isDark = MaterialTheme.colorScheme.background.red < 0.2f
 
     val filteredLogs = remember(logs, selectedFilter) {
         ActivityLogFormatter.filter(logs, selectedFilter)

@@ -379,21 +379,26 @@ class EncryptedPreferences(
     }
 
     // Activity Audit Log (7-day rolling local retention)
+    private fun readPrunedLogsLocked(nowMillis: Long): Pair<List<ActivityLogEntry>, Boolean> {
+        val raw = prefs.getString(KEY_ACTIVITY_LOGS, null)
+        val parsed: List<ActivityLogEntry> = if (raw.isNullOrBlank()) {
+            emptyList()
+        } else {
+            try {
+                gson.fromJson<List<ActivityLogEntry>>(raw, activityLogListType) ?: emptyList()
+            } catch (e: Exception) {
+                logW("Failed to deserialize activity logs", e)
+                emptyList()
+            }
+        }
+        val pruned = ActivityLogFormatter.pruneAndSort(parsed, nowMillis)
+        return pruned to (pruned.size != parsed.size)
+    }
+
     fun getActivityLogs(nowMillis: Long = System.currentTimeMillis()): List<ActivityLogEntry> {
         return synchronized(activityLogLock) {
-            val raw = prefs.getString(KEY_ACTIVITY_LOGS, null)
-            val parsed: List<ActivityLogEntry> = if (raw.isNullOrBlank()) {
-                emptyList()
-            } else {
-                try {
-                    gson.fromJson<List<ActivityLogEntry>>(raw, activityLogListType) ?: emptyList()
-                } catch (e: Exception) {
-                    logW("Failed to deserialize activity logs", e)
-                    emptyList()
-                }
-            }
-            val pruned = ActivityLogFormatter.pruneAndSort(parsed, nowMillis)
-            if (pruned.size != parsed.size) {
+            val (pruned, changed) = readPrunedLogsLocked(nowMillis)
+            if (changed) {
                 prefs.edit().putString(KEY_ACTIVITY_LOGS, gson.toJson(pruned)).apply()
             }
             _activityLogsFlow.value = pruned
@@ -403,7 +408,7 @@ class EncryptedPreferences(
 
     fun appendActivityLog(entry: ActivityLogEntry, nowMillis: Long = System.currentTimeMillis()) {
         synchronized(activityLogLock) {
-            val existing = getActivityLogs(nowMillis)
+            val (existing, _) = readPrunedLogsLocked(nowMillis)
             val updated = ActivityLogFormatter.pruneAndSort(listOf(entry) + existing, nowMillis)
             prefs.edit().putString(KEY_ACTIVITY_LOGS, gson.toJson(updated)).apply()
             _activityLogsFlow.value = updated
