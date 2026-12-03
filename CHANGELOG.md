@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.5.0] - 2026-12-03
+
+* feat: optional Always-On foreground service & OEM autostart shortcut (#54)
+* feat(mentor): notify user when pending logbooks are approved by mentor (#52)
+
 ## [0.4.0] - 2026-11-28
 
 * feat: rename app to MagangHub Companion and refactor package to id.churma.maganghubcompanion (#51)
