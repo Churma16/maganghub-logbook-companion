@@ -6,7 +6,6 @@ import android.util.Log
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import com.google.gson.Gson
-import com.google.gson.reflect.TypeToken
 import id.churma.maganghubcompanion.data.model.ActivityLogEntry
 import id.churma.maganghubcompanion.data.model.ActivityLogFormatter
 import id.churma.maganghubcompanion.data.model.AttendanceHomeData
@@ -91,7 +90,6 @@ class EncryptedPreferences(
 
     private val gson = Gson()
     private val activityLogLock = Any()
-    private val activityLogListType = object : TypeToken<List<ActivityLogEntry>>() {}.type
     private val _activityLogsFlow = MutableStateFlow<List<ActivityLogEntry>>(emptyList())
     val activityLogsFlow: StateFlow<List<ActivityLogEntry>> = _activityLogsFlow.asStateFlow()
 
@@ -385,7 +383,7 @@ class EncryptedPreferences(
             emptyList()
         } else {
             try {
-                gson.fromJson<List<ActivityLogEntry>>(raw, activityLogListType) ?: emptyList()
+                gson.fromJson(raw, Array<ActivityLogEntry>::class.java)?.toList() ?: emptyList()
             } catch (e: Exception) {
                 logW("Failed to deserialize activity logs", e)
                 emptyList()
