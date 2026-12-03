@@ -136,6 +136,8 @@ class AttendanceViewModel(
             updateNextReminderString()
             triggerWidgetUpdate()
         }
+
+        checkForUpdates(silent = true)
     }
 
     /**
@@ -523,10 +525,19 @@ class AttendanceViewModel(
 
     /**
      * Checks GitHub releases for a new version and updates the updateCheckState in UI state.
+     * When [silent] is true, skips the check if a successful check occurred within the last 12 hours
+     * and suppresses error states on failure.
      */
-    fun checkForUpdates() {
+    fun checkForUpdates(silent: Boolean = false, nowMs: Long = System.currentTimeMillis()) {
         if (_uiState.value.updateCheckState is UpdateCheckState.Checking) return
-        _uiState.update { it.copy(updateCheckState = UpdateCheckState.Checking) }
+        if (silent) {
+            val lastCheck = repository.getLastUpdateCheckTimestamp()
+            if (lastCheck > 0L && (nowMs - lastCheck) < UPDATE_CHECK_CACHE_MS) {
+                return
+            }
+        } else {
+            _uiState.update { it.copy(updateCheckState = UpdateCheckState.Checking) }
+        }
         viewModelScope.launch {
             val result = repository.checkForUpdates()
             result.fold(
@@ -539,15 +550,21 @@ class AttendanceViewModel(
                     }
                 },
                 onFailure = { e ->
-                    _uiState.update {
-                        it.copy(
-                            updateCheckState = UpdateCheckState.Error(e.message ?: "Gagal memeriksa pembaruan"),
-                            lastUpdateCheckTimestamp = repository.getLastUpdateCheckTimestamp()
-                        )
+                    if (!silent) {
+                        _uiState.update {
+                            it.copy(
+                                updateCheckState = UpdateCheckState.Error(e.message ?: "Gagal memeriksa pembaruan"),
+                                lastUpdateCheckTimestamp = repository.getLastUpdateCheckTimestamp()
+                            )
+                        }
                     }
                 }
             )
         }
+    }
+
+    private companion object {
+        const val UPDATE_CHECK_CACHE_MS = 12L * 60L * 60L * 1000L
     }
 
     /**
