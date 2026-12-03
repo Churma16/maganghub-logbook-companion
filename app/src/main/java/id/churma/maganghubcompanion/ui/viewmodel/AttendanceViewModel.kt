@@ -530,13 +530,15 @@ class AttendanceViewModel(
      * and suppresses error states on failure.
      */
     fun checkForUpdates(silent: Boolean = false, nowMs: Long = System.currentTimeMillis()) {
-        if (_uiState.value.updateCheckState is UpdateCheckState.Checking || checkUpdatesJob?.isActive == true) return
+        if (_uiState.value.updateCheckState is UpdateCheckState.Checking) return
+        if (silent && checkUpdatesJob?.isActive == true) return
         if (silent) {
             val lastCheck = repository.getLastUpdateCheckTimestamp()
             if (lastCheck > 0L && (nowMs - lastCheck) < UPDATE_CHECK_CACHE_MS) {
                 return
             }
         } else {
+            checkUpdatesJob?.cancel()
             _uiState.update { it.copy(updateCheckState = UpdateCheckState.Checking) }
         }
         checkUpdatesJob = viewModelScope.launch {
