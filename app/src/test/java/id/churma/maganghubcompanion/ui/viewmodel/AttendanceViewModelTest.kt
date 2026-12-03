@@ -1,5 +1,6 @@
 package id.churma.maganghubcompanion.ui.viewmodel
 
+import id.churma.maganghubcompanion.data.model.ActivityLogEntry
 import id.churma.maganghubcompanion.data.model.AttendanceCheckResult
 import id.churma.maganghubcompanion.data.model.AttendanceHomeData
 import id.churma.maganghubcompanion.data.model.AttendanceStatus
@@ -45,6 +46,9 @@ class AttendanceViewModelTest {
 
         private val _themeModeFlow = MutableStateFlow(ThemeMode.SYSTEM)
         override val themeModeFlow: StateFlow<ThemeMode> = _themeModeFlow
+
+        private val _activityLogsFlow = MutableStateFlow<List<ActivityLogEntry>>(emptyList())
+        override val activityLogsFlow: StateFlow<List<ActivityLogEntry>> = _activityLogsFlow
 
         private var cachedHomeData: AttendanceHomeData? = null
         private var cachedStatus: AttendanceStatus = AttendanceStatus.UNKNOWN
@@ -135,14 +139,20 @@ class AttendanceViewModelTest {
         }
 
         var checkForUpdatesResult: Result<UpdateCheckState> = Result.success(UpdateCheckState.UpToDate)
+        var checkForUpdatesCallCount: Int = 0
         private var cachedLastUpdateCheckTimestamp: Long = 0L
 
         override suspend fun checkForUpdates(): Result<UpdateCheckState> {
+            checkForUpdatesCallCount++
             cachedLastUpdateCheckTimestamp = 1732543200000L
             return checkForUpdatesResult
         }
 
         override fun getLastUpdateCheckTimestamp(): Long = cachedLastUpdateCheckTimestamp
+
+        fun setLastUpdateCheckTimestamp(timestamp: Long) {
+            cachedLastUpdateCheckTimestamp = timestamp
+        }
     }
 
     @Before
@@ -588,6 +598,61 @@ class AttendanceViewModelTest {
 
         testDispatcher.scheduler.advanceUntilIdle()
         assertEquals(UpdateCheckState.UpToDate, viewModel.uiState.value.updateCheckState)
+    }
+
+    @Test
+    fun testCheckForUpdatesSilentSkipsWhenWithinCacheWindow() = runTest {
+        val repo = FakeAttendanceRepository()
+        val now = 1732543200000L + 6L * 60L * 60L * 1000L // 6 hours after last check
+        repo.setLastUpdateCheckTimestamp(1732543200000L)
+        val viewModel = AttendanceViewModel(repo)
+        testDispatcher.scheduler.advanceUntilIdle()
+        val callsAfterInit = repo.checkForUpdatesCallCount
+
+        viewModel.checkForUpdates(silent = true, nowMs = now)
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals(callsAfterInit, repo.checkForUpdatesCallCount)
+    }
+
+    @Test
+    fun testCheckForUpdatesSilentRunsWhenCacheExpired() = runTest {
+        val repo = FakeAttendanceRepository()
+        val now = 1732543200000L + 12L * 60L * 60L * 1000L // Exactly 12 hours after last check
+        repo.setLastUpdateCheckTimestamp(1732543200000L)
+        val viewModel = AttendanceViewModel(repo)
+        testDispatcher.scheduler.advanceUntilIdle()
+        val callsAfterInit = repo.checkForUpdatesCallCount
+
+        viewModel.checkForUpdates(silent = true, nowMs = now)
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals(callsAfterInit + 1, repo.checkForUpdatesCallCount)
+    }
+
+    @Test
+    fun testCheckForUpdatesSilentSuppressesError() = runTest {
+        val repo = FakeAttendanceRepository()
+        repo.checkForUpdatesResult = Result.failure(RuntimeException("Network error"))
+        val viewModel = AttendanceViewModel(repo)
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals(UpdateCheckState.Idle, viewModel.uiState.value.updateCheckState)
+    }
+
+    @Test
+    fun testCheckForUpdatesManualBypassesCacheWindow() = runTest {
+        val repo = FakeAttendanceRepository()
+        val now = 1732543200000L + 1L * 60L * 60L * 1000L // 1 hour after last check
+        repo.setLastUpdateCheckTimestamp(1732543200000L)
+        val viewModel = AttendanceViewModel(repo)
+        testDispatcher.scheduler.advanceUntilIdle()
+        val callsAfterInit = repo.checkForUpdatesCallCount
+
+        viewModel.checkForUpdates(silent = false, nowMs = now)
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals(callsAfterInit + 1, repo.checkForUpdatesCallCount)
     }
 
     @Test

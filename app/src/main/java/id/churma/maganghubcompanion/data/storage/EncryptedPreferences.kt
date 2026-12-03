@@ -6,11 +6,16 @@ import android.util.Log
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import com.google.gson.Gson
+import id.churma.maganghubcompanion.data.model.ActivityLogEntry
+import id.churma.maganghubcompanion.data.model.ActivityLogFormatter
 import id.churma.maganghubcompanion.data.model.AttendanceHomeData
 import id.churma.maganghubcompanion.data.model.AttendanceStatus
 import id.churma.maganghubcompanion.data.model.ReminderSettings
 import id.churma.maganghubcompanion.data.model.ThemeMode
 import id.churma.maganghubcompanion.data.model.UserSession
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * Manages encrypted and secure key-value persistence for credentials,
@@ -64,6 +69,7 @@ class EncryptedPreferences(
         const val KEY_LAST_MENTOR_SYNC_DEBUG = "pref_last_mentor_sync_debug"
 
         private const val KEY_LAST_UPDATE_CHECK_TIMESTAMP = "pref_last_update_check_timestamp"
+        private const val KEY_ACTIVITY_LOGS = "pref_activity_logs"
 
         private fun logW(msg: String, throwable: Throwable? = null) {
             try {
@@ -83,6 +89,9 @@ class EncryptedPreferences(
     }
 
     private val gson = Gson()
+    private val activityLogLock = Any()
+    private val _activityLogsFlow = MutableStateFlow<List<ActivityLogEntry>>(emptyList())
+    val activityLogsFlow: StateFlow<List<ActivityLogEntry>> = _activityLogsFlow.asStateFlow()
 
     var isFallback: Boolean = isFallbackOverride
         private set
@@ -361,6 +370,53 @@ class EncryptedPreferences(
 
     fun clearAll() {
         val currentTheme = getThemeMode()
-        prefs.edit().clear().putString(KEY_THEME_MODE, currentTheme.value).apply()
+        synchronized(activityLogLock) {
+            prefs.edit().clear().putString(KEY_THEME_MODE, currentTheme.value).apply()
+            _activityLogsFlow.value = emptyList()
+        }
+    }
+
+    // Activity Audit Log (7-day rolling local retention)
+    private fun readPrunedLogsLocked(nowMillis: Long): Pair<List<ActivityLogEntry>, Boolean> {
+        val raw = prefs.getString(KEY_ACTIVITY_LOGS, null)
+        val parsed: List<ActivityLogEntry> = if (raw.isNullOrBlank()) {
+            emptyList()
+        } else {
+            try {
+                gson.fromJson(raw, Array<ActivityLogEntry>::class.java)?.toList() ?: emptyList()
+            } catch (e: Exception) {
+                logW("Failed to deserialize activity logs", e)
+                emptyList()
+            }
+        }
+        val pruned = ActivityLogFormatter.pruneAndSort(parsed, nowMillis)
+        return pruned to (pruned.size != parsed.size)
+    }
+
+    fun getActivityLogs(nowMillis: Long = System.currentTimeMillis()): List<ActivityLogEntry> {
+        return synchronized(activityLogLock) {
+            val (pruned, changed) = readPrunedLogsLocked(nowMillis)
+            if (changed) {
+                prefs.edit().putString(KEY_ACTIVITY_LOGS, gson.toJson(pruned)).apply()
+            }
+            _activityLogsFlow.value = pruned
+            pruned
+        }
+    }
+
+    fun appendActivityLog(entry: ActivityLogEntry, nowMillis: Long = System.currentTimeMillis()) {
+        synchronized(activityLogLock) {
+            val (existing, _) = readPrunedLogsLocked(nowMillis)
+            val updated = ActivityLogFormatter.pruneAndSort(listOf(entry) + existing, nowMillis)
+            prefs.edit().putString(KEY_ACTIVITY_LOGS, gson.toJson(updated)).apply()
+            _activityLogsFlow.value = updated
+        }
+    }
+
+    fun clearActivityLogs() {
+        synchronized(activityLogLock) {
+            prefs.edit().remove(KEY_ACTIVITY_LOGS).apply()
+            _activityLogsFlow.value = emptyList()
+        }
     }
 }

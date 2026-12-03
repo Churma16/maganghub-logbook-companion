@@ -1,6 +1,9 @@
 package id.churma.maganghubcompanion.data.storage
 
 import android.content.SharedPreferences
+import id.churma.maganghubcompanion.data.model.ActivityLogCategory
+import id.churma.maganghubcompanion.data.model.ActivityLogEntry
+import id.churma.maganghubcompanion.data.model.ActivityLogLevel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -167,5 +170,79 @@ class EncryptedPreferencesSecurityTest {
         assertNull(prefs.getInternshipEndDate())
         assertEquals(0, prefs.getPendingMentorReviewCount())
         assertEquals(0L, prefs.getLastMentorCheckTimestamp())
+    }
+
+    @Test
+    fun testActivityLogsAppendPruneAndClear() {
+        val fakePrefs = FakeSharedPreferences()
+        val prefs = EncryptedPreferences(
+            context = null,
+            prefsOverride = fakePrefs,
+            isFallbackOverride = false
+        )
+
+        val now = 1_800_000_000_000L
+        val eightDaysAgo = now - (8L * 24L * 60L * 60L * 1000L)
+        val oneHourAgo = now - (60L * 60L * 1000L)
+
+        prefs.appendActivityLog(
+            ActivityLogEntry(
+                timestampMillis = eightDaysAgo,
+                category = ActivityLogCategory.STATUS_CHECK,
+                level = ActivityLogLevel.INFO,
+                title = "Old",
+                subtitle = "Expired",
+                eventCode = "status.check"
+            ),
+            nowMillis = eightDaysAgo
+        )
+        prefs.appendActivityLog(
+            ActivityLogEntry(
+                timestampMillis = oneHourAgo,
+                category = ActivityLogCategory.REMINDER,
+                level = ActivityLogLevel.INFO,
+                title = "Recent",
+                subtitle = "Active",
+                eventCode = "reminder.sent"
+            ),
+            nowMillis = now
+        )
+
+        val logs = prefs.getActivityLogs(nowMillis = now)
+        assertEquals(1, logs.size)
+        assertEquals("Recent", logs[0].title)
+        assertEquals(1, prefs.activityLogsFlow.value.size)
+
+        prefs.clearActivityLogs()
+        assertEquals(0, prefs.getActivityLogs(nowMillis = now).size)
+        assertEquals(0, prefs.activityLogsFlow.value.size)
+    }
+
+    @Test
+    fun testClearAllResetsActivityLogsFlow() {
+        val fakePrefs = FakeSharedPreferences()
+        val prefs = EncryptedPreferences(
+            context = null,
+            prefsOverride = fakePrefs,
+            isFallbackOverride = false
+        )
+
+        val now = 1_800_000_000_000L
+        prefs.appendActivityLog(
+            ActivityLogEntry(
+                timestampMillis = now,
+                category = ActivityLogCategory.ERROR,
+                level = ActivityLogLevel.ERROR,
+                title = "Err",
+                subtitle = "Timeout",
+                eventCode = "monev.request"
+            ),
+            nowMillis = now
+        )
+        assertEquals(1, prefs.activityLogsFlow.value.size)
+
+        prefs.clearAll()
+        assertEquals(0, prefs.activityLogsFlow.value.size)
+        assertEquals(0, prefs.getActivityLogs(nowMillis = now).size)
     }
 }

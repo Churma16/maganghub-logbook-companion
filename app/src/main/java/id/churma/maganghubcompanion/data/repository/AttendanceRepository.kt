@@ -1,5 +1,6 @@
 package id.churma.maganghubcompanion.data.repository
 
+import id.churma.maganghubcompanion.data.model.ActivityLogEntry
 import id.churma.maganghubcompanion.data.model.AttendanceCheckResult
 import id.churma.maganghubcompanion.data.model.AttendanceHomeData
 import id.churma.maganghubcompanion.data.model.AttendanceStatus
@@ -102,6 +103,21 @@ interface AttendanceRepository {
      * Returns diagnostic sync info from the last mentor attendance check.
      */
     fun getLastMentorSyncDebug(): String?
+
+    /**
+     * Observable stream of local 7-day activity audit logs.
+     */
+    val activityLogsFlow: StateFlow<List<ActivityLogEntry>>
+
+    /**
+     * Returns current 7-day activity audit logs (pruned & sorted newest-first).
+     */
+    fun getActivityLogs(): List<ActivityLogEntry> = emptyList()
+
+    /**
+     * Clears all stored local activity audit logs.
+     */
+    fun clearActivityLogs() {}
 
     /**
      * Checks GitHub releases for a newer app version.

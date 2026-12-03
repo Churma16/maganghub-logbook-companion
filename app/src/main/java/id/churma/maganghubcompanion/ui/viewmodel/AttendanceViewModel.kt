@@ -61,6 +61,7 @@ class AttendanceViewModel(
     }
 
     private var checkAttendanceJob: Job? = null
+    private var checkUpdatesJob: Job? = null
 
     /**
      * Handles app entry originating from the home screen widget.
@@ -129,6 +130,13 @@ class AttendanceViewModel(
             }
         }
 
+        // Collect local activity audit logs
+        viewModelScope.launch {
+            repository.activityLogsFlow.collect { logs ->
+                _uiState.update { it.copy(activityLogs = logs) }
+            }
+        }
+
         // Initial check if credentials are saved
         if (repository.hasSavedCredentials()) {
             checkAttendanceNow(silent = true)
@@ -136,6 +144,8 @@ class AttendanceViewModel(
             updateNextReminderString()
             triggerWidgetUpdate()
         }
+
+        checkForUpdates(silent = true)
     }
 
     /**
@@ -523,11 +533,22 @@ class AttendanceViewModel(
 
     /**
      * Checks GitHub releases for a new version and updates the updateCheckState in UI state.
+     * When [silent] is true, skips the check if a successful check occurred within the last 12 hours
+     * and suppresses error states on failure.
      */
-    fun checkForUpdates() {
+    fun checkForUpdates(silent: Boolean = false, nowMs: Long = System.currentTimeMillis()) {
         if (_uiState.value.updateCheckState is UpdateCheckState.Checking) return
-        _uiState.update { it.copy(updateCheckState = UpdateCheckState.Checking) }
-        viewModelScope.launch {
+        if (silent && checkUpdatesJob?.isActive == true) return
+        if (silent) {
+            val lastCheck = repository.getLastUpdateCheckTimestamp()
+            if (lastCheck > 0L && (nowMs - lastCheck) < UPDATE_CHECK_CACHE_MS) {
+                return
+            }
+        } else {
+            checkUpdatesJob?.cancel()
+            _uiState.update { it.copy(updateCheckState = UpdateCheckState.Checking) }
+        }
+        checkUpdatesJob = viewModelScope.launch {
             val result = repository.checkForUpdates()
             result.fold(
                 onSuccess = { state ->
@@ -539,13 +560,38 @@ class AttendanceViewModel(
                     }
                 },
                 onFailure = { e ->
-                    _uiState.update {
-                        it.copy(
-                            updateCheckState = UpdateCheckState.Error(e.message ?: "Gagal memeriksa pembaruan"),
-                            lastUpdateCheckTimestamp = repository.getLastUpdateCheckTimestamp()
-                        )
+                    if (!silent) {
+                        _uiState.update {
+                            it.copy(
+                                updateCheckState = UpdateCheckState.Error(e.message ?: "Gagal memeriksa pembaruan"),
+                                lastUpdateCheckTimestamp = repository.getLastUpdateCheckTimestamp()
+                            )
+                        }
                     }
                 }
+            )
+        }
+    }
+
+    private companion object {
+        const val UPDATE_CHECK_CACHE_MS = 12L * 60L * 60L * 1000L
+    }
+
+    fun setActivityLogOpen(open: Boolean) {
+        if (open) {
+            val freshLogs = repository.getActivityLogs()
+            _uiState.update { it.copy(isActivityLogOpen = true, activityLogs = freshLogs) }
+        } else {
+            _uiState.update { it.copy(isActivityLogOpen = false) }
+        }
+    }
+
+    fun clearActivityLogs() {
+        repository.clearActivityLogs()
+        _uiState.update {
+            it.copy(
+                activityLogs = emptyList(),
+                successMessage = "Log aktivitas dihapus"
             )
         }
     }
