@@ -61,6 +61,7 @@ class AttendanceViewModel(
     }
 
     private var checkAttendanceJob: Job? = null
+    private var checkUpdatesJob: Job? = null
 
     /**
      * Handles app entry originating from the home screen widget.
@@ -529,7 +530,7 @@ class AttendanceViewModel(
      * and suppresses error states on failure.
      */
     fun checkForUpdates(silent: Boolean = false, nowMs: Long = System.currentTimeMillis()) {
-        if (_uiState.value.updateCheckState is UpdateCheckState.Checking) return
+        if (_uiState.value.updateCheckState is UpdateCheckState.Checking || checkUpdatesJob?.isActive == true) return
         if (silent) {
             val lastCheck = repository.getLastUpdateCheckTimestamp()
             if (lastCheck > 0L && (nowMs - lastCheck) < UPDATE_CHECK_CACHE_MS) {
@@ -538,7 +539,7 @@ class AttendanceViewModel(
         } else {
             _uiState.update { it.copy(updateCheckState = UpdateCheckState.Checking) }
         }
-        viewModelScope.launch {
+        checkUpdatesJob = viewModelScope.launch {
             val result = repository.checkForUpdates()
             result.fold(
                 onSuccess = { state ->
