@@ -1,5 +1,6 @@
 package id.churma.maganghubcompanion.ui.viewmodel
 
+import id.churma.maganghubcompanion.data.model.ActivityLogEntry
 import id.churma.maganghubcompanion.data.model.AttendanceCheckResult
 import id.churma.maganghubcompanion.data.model.AttendanceHomeData
 import id.churma.maganghubcompanion.data.model.AttendanceStatus
@@ -45,6 +46,9 @@ class AttendanceViewModelTest {
 
         private val _themeModeFlow = MutableStateFlow(ThemeMode.SYSTEM)
         override val themeModeFlow: StateFlow<ThemeMode> = _themeModeFlow
+
+        private val _activityLogsFlow = MutableStateFlow<List<ActivityLogEntry>>(emptyList())
+        override val activityLogsFlow: StateFlow<List<ActivityLogEntry>> = _activityLogsFlow
 
         private var cachedHomeData: AttendanceHomeData? = null
         private var cachedStatus: AttendanceStatus = AttendanceStatus.UNKNOWN

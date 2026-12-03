@@ -46,6 +46,7 @@ import id.churma.maganghubcompanion.data.model.ThemeMode
 import id.churma.maganghubcompanion.background.AlwaysOnService
 import id.churma.maganghubcompanion.background.AttendanceAlarmScheduler
 import id.churma.maganghubcompanion.background.NotificationHelper
+import id.churma.maganghubcompanion.ui.screens.ActivityLogScreen
 import id.churma.maganghubcompanion.ui.screens.DashboardScreen
 import id.churma.maganghubcompanion.ui.screens.FeedbackBottomSheet
 import id.churma.maganghubcompanion.ui.screens.LegalDocumentBottomSheet
@@ -141,6 +142,20 @@ class MainActivity : ComponentActivity() {
 fun MainContent(viewModel: AttendanceViewModel) {
     val uiState by viewModel.uiState.collectAsState()
     val selectedTab by viewModel.selectedTab.collectAsState()
+
+    if (uiState.isActivityLogOpen) {
+        Scaffold { innerPadding ->
+            ActivityLogScreen(
+                logs = uiState.activityLogs,
+                onBack = { viewModel.setActivityLogOpen(false) },
+                onClearLogs = { viewModel.clearActivityLogs() },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            )
+        }
+        return
+    }
 
     Scaffold(
         topBar = {
@@ -249,6 +264,7 @@ fun MainContent(viewModel: AttendanceViewModel) {
                 },
                 isPreviewBuild = viewModel.isPreviewOrDebugBuild,
                 onOpenTestNotificationSheet = { viewModel.setTestNotificationSheetOpen(true) },
+                onOpenActivityLog = { viewModel.setActivityLogOpen(true) },
                 onOpenFeedback = { viewModel.setFeedbackSheetOpen(true) },
                 onCheckForUpdates = { viewModel.checkForUpdates() },
                 formatLastUpdateCheck = { viewModel.formatLastUpdateCheck(it) },

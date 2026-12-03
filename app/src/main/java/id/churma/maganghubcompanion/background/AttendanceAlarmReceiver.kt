@@ -5,6 +5,9 @@ import android.content.Context
 import android.content.Intent
 import android.util.Log
 import id.churma.maganghubcompanion.MagangHubApp
+import id.churma.maganghubcompanion.data.model.ActivityLogCategory
+import id.churma.maganghubcompanion.data.model.ActivityLogLevel
+import id.churma.maganghubcompanion.util.ActivityLogRecorder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -48,6 +51,14 @@ class AttendanceAlarmReceiver : BroadcastReceiver() {
                     Log.w(TAG, "Could not show snooze toast", e)
                 }
                 AttendanceAlarmScheduler.snooze(context, effectiveInterval)
+                ActivityLogRecorder.record(
+                    category = ActivityLogCategory.REMINDER,
+                    level = ActivityLogLevel.INFO,
+                    title = "Pengingat ditunda",
+                    subtitle = "Ditunda $effectiveInterval menit dari notifikasi",
+                    eventCode = "reminder.snooze",
+                    rawDetails = "interval=${effectiveInterval}m"
+                )
             }
             NotificationHelper.ACTION_SNOOZE_MENTOR_ONE_DAY -> {
                 Log.i(TAG, "User triggered 'Tunda 1 Hari' mentor reminder snooze")

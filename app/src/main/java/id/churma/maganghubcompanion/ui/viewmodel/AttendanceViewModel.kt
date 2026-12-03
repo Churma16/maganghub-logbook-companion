@@ -130,6 +130,13 @@ class AttendanceViewModel(
             }
         }
 
+        // Collect local activity audit logs
+        viewModelScope.launch {
+            repository.activityLogsFlow.collect { logs ->
+                _uiState.update { it.copy(activityLogs = logs) }
+            }
+        }
+
         // Initial check if credentials are saved
         if (repository.hasSavedCredentials()) {
             checkAttendanceNow(silent = true)
@@ -568,6 +575,25 @@ class AttendanceViewModel(
 
     private companion object {
         const val UPDATE_CHECK_CACHE_MS = 12L * 60L * 60L * 1000L
+    }
+
+    fun setActivityLogOpen(open: Boolean) {
+        if (open) {
+            val freshLogs = repository.getActivityLogs()
+            _uiState.update { it.copy(isActivityLogOpen = true, activityLogs = freshLogs) }
+        } else {
+            _uiState.update { it.copy(isActivityLogOpen = false) }
+        }
+    }
+
+    fun clearActivityLogs() {
+        repository.clearActivityLogs()
+        _uiState.update {
+            it.copy(
+                activityLogs = emptyList(),
+                successMessage = "Log aktivitas dihapus"
+            )
+        }
     }
 
     /**

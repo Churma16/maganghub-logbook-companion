@@ -9,9 +9,14 @@ import id.churma.maganghubcompanion.data.api.MagangHubApiClient
 import id.churma.maganghubcompanion.data.api.UnauthorizedSessionException
 import id.churma.maganghubcompanion.data.api.UpdateApiClient
 import id.churma.maganghubcompanion.data.api.UpdateApiClientImpl
+import id.churma.maganghubcompanion.data.model.ActivityLogCategory
+import id.churma.maganghubcompanion.data.model.ActivityLogEntry
+import id.churma.maganghubcompanion.data.model.ActivityLogFormatter
+import id.churma.maganghubcompanion.data.model.ActivityLogLevel
 import id.churma.maganghubcompanion.data.model.AttendanceCheckResult
 import id.churma.maganghubcompanion.data.model.AttendanceHomeData
 import id.churma.maganghubcompanion.data.model.AttendanceStatus
+import id.churma.maganghubcompanion.util.ActivityLogRecorder
 import id.churma.maganghubcompanion.data.model.FeedbackRequest
 import id.churma.maganghubcompanion.data.model.FeedbackResponse
 import id.churma.maganghubcompanion.data.model.ReminderSettings
@@ -117,6 +122,12 @@ class AttendanceRepositoryImpl(
     private val _themeModeFlow = MutableStateFlow(storage.getThemeMode())
     override val themeModeFlow: StateFlow<ThemeMode> = _themeModeFlow.asStateFlow()
 
+    override val activityLogsFlow: StateFlow<List<ActivityLogEntry>> = storage.activityLogsFlow
+
+    override fun getActivityLogs(): List<ActivityLogEntry> = storage.getActivityLogs()
+
+    override fun clearActivityLogs() = storage.clearActivityLogs()
+
     override suspend fun login(username: String, password: String): Result<String> =
         withContext(ioDispatcher) {
             authMutex.withLock {
@@ -204,6 +215,16 @@ class AttendanceRepositoryImpl(
                     if (reloginResult.isFailure) {
                         throw reloginResult.exceptionOrNull() ?: e
                     }
+
+                    ActivityLogRecorder.record(
+                        storage = storage,
+                        category = ActivityLogCategory.STATUS_CHECK,
+                        level = ActivityLogLevel.INFO,
+                        title = "Sesi SSO diperbarui",
+                        subtitle = "Login ulang otomatis berhasil",
+                        eventCode = "sso.refresh",
+                        rawDetails = "result=ok"
+                    )
 
                     val refreshedToken = storage.getAccessToken().orEmpty()
                     currentToken = refreshedToken
@@ -332,10 +353,44 @@ class AttendanceRepositoryImpl(
                     approvedMentorReviewCount = approvedCount,
                     mentorSyncDebug = debugMsg
                 )
+                val sourceLabel = if (forceRefresh) "manual" else "auto"
+                val (checkSubtitle, rawResult) = when (status) {
+                    AttendanceStatus.HADIR -> "Sudah lengkap" to "complete"
+                    AttendanceStatus.BELUM_HADIR -> "Belum lengkap" to "incomplete"
+                    AttendanceStatus.LIBUR -> "Hari libur" to "holiday"
+                    AttendanceStatus.TIDAK_AKTIF -> "Magang tidak aktif" to "inactive"
+                    AttendanceStatus.UNKNOWN -> "Status tidak diketahui" to "unknown"
+                }
+                ActivityLogRecorder.record(
+                    storage = storage,
+                    category = ActivityLogCategory.STATUS_CHECK,
+                    level = ActivityLogLevel.INFO,
+                    title = if (forceRefresh) "Cek status manual" else "Cek status otomatis",
+                    subtitle = checkSubtitle,
+                    eventCode = "status.check",
+                    rawDetails = "source=$sourceLabel result=$rawResult",
+                    timestampMillis = now
+                )
                 Result.success(result)
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 Log.e(TAG, "Attendance check failed", e)
+                val sanitizedErr = ActivityLogFormatter.sanitizeErrorDetail(e)
+                ActivityLogRecorder.record(
+                    storage = storage,
+                    category = ActivityLogCategory.ERROR,
+                    level = ActivityLogLevel.ERROR,
+                    title = "Gagal terhubung ke Monev",
+                    subtitle = when (sanitizedErr) {
+                        "timeout" -> "Waktu habis, silakan coba lagi"
+                        "offline" -> "Tidak ada koneksi internet"
+                        "http=429" -> "Terlalu banyak permintaan (429)"
+                        "http=401" -> "Sesi kedaluwarsa (401)"
+                        else -> "Gagal mengambil data kehadiran"
+                    },
+                    eventCode = "monev.request",
+                    rawDetails = "source=${if (forceRefresh) "manual" else "auto"} err=$sanitizedErr"
+                )
                 val cachedStatus = storage.getLastAttendanceStatus()
                 val cachedData = storage.getLastHomeData()
                 val cachedTime = storage.getLastCheckTimestamp()
