@@ -99,12 +99,12 @@ class AlwaysOnService : Service() {
         val cachedHomeData = prefs.getLastHomeData()
         val isConfirmed = AttendanceCheckWorker.shouldSkipAttendanceCheck(
             todayDateString = todayDate,
-            cachedDate = cachedHomeData?.date,
-            cachedHasAttendance = cachedHomeData?.hasAttendance == true
+            cachedHomeData = cachedHomeData
         )
         val isMentorDue = AttendanceRepositoryImpl.isMentorCheckDue(
             currentTimeMillis = System.currentTimeMillis(),
-            lastCheckMillis = prefs.getLastMentorCheckTimestamp()
+            lastCheckMillis = prefs.getLastMentorCheckTimestamp(),
+            ttlMillis = AttendanceRepositoryImpl.mentorTtlMillis(settings)
         )
         val skipNetwork = AttendanceCheckWorker.shouldSkipNetworkCheck(
             isAttendanceAlreadyConfirmed = isConfirmed,

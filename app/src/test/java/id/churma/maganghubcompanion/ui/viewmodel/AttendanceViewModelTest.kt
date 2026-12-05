@@ -8,6 +8,7 @@ import id.churma.maganghubcompanion.data.model.FeedbackRequest
 import id.churma.maganghubcompanion.data.model.FeedbackResponse
 import id.churma.maganghubcompanion.data.model.FeedbackType
 import id.churma.maganghubcompanion.data.model.LegalDocumentType
+import id.churma.maganghubcompanion.data.model.MentorSyncResult
 import id.churma.maganghubcompanion.data.model.ReminderSettings
 import id.churma.maganghubcompanion.data.model.ThemeMode
 import id.churma.maganghubcompanion.data.model.UpdateCheckState
@@ -79,6 +80,17 @@ class AttendanceViewModelTest {
                     checkedAt = cachedTimestamp,
                     pendingMentorReviewCount = cachedPendingMentorCount,
                     approvedMentorReviewCount = cachedApprovedMentorCount
+                )
+            )
+        }
+
+        override suspend fun syncPendingMentorReviews(
+            triggerSource: String?
+        ): Result<MentorSyncResult> {
+            return Result.success(
+                MentorSyncResult(
+                    pendingCount = cachedPendingMentorCount,
+                    approvedCount = cachedApprovedMentorCount
                 )
             )
         }

@@ -27,6 +27,15 @@ data class AttendanceCheckResult(
 )
 
 /**
+ * Snapshot of a decoupled pending mentor review sync.
+ */
+data class MentorSyncResult(
+    val pendingCount: Int,
+    val approvedCount: Int = 0,
+    val debugMsg: String? = null
+)
+
+/**
  * Configuration for spam reminders between 16:00 and 23:59 WIB,
  * and mentor review reminders.
  */
