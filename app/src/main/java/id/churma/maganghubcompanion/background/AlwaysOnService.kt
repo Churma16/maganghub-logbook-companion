@@ -113,7 +113,7 @@ class AlwaysOnService : Service() {
         )
 
         if (!skipNetwork) {
-            AttendanceCheckWorker.enqueueImmediateCheck(applicationContext)
+            AttendanceCheckWorker.enqueueImmediateCheck(applicationContext, AttendanceCheckWorker.TRIGGER_ALWAYS_ON)
         }
     }
 

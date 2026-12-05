@@ -28,7 +28,7 @@ class AttendanceAlarmReceiver : BroadcastReceiver() {
         when (action) {
             AttendanceAlarmScheduler.ACTION_ALARM_TRIGGER -> {
                 Log.i(TAG, "Alarm triggered: enqueuing immediate attendance verification...")
-                AttendanceCheckWorker.enqueueImmediateCheck(context)
+                AttendanceCheckWorker.enqueueImmediateCheck(context, AttendanceCheckWorker.TRIGGER_ALARM)
             }
             NotificationHelper.ACTION_CHECK_NOW -> {
                 Log.i(TAG, "User triggered 'Sudah isi' / 'Cek Ulang' from notification action")
@@ -37,7 +37,7 @@ class AttendanceAlarmReceiver : BroadcastReceiver() {
                 } catch (e: Exception) {
                     Log.w(TAG, "Could not show check toast", e)
                 }
-                AttendanceCheckWorker.enqueueImmediateCheck(context)
+                AttendanceCheckWorker.enqueueImmediateCheck(context, AttendanceCheckWorker.TRIGGER_NOTIFICATION)
             }
             NotificationHelper.ACTION_SNOOZE_30 -> {
                 val interval = try {

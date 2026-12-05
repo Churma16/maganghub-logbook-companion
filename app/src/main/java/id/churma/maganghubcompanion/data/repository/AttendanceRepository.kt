@@ -42,7 +42,10 @@ interface AttendanceRepository {
      * Performs an attendance check against MagangHub API.
      * Automatically attempts relogin with stored credentials if token is expired (401).
      */
-    suspend fun checkAttendance(forceRefresh: Boolean = false): Result<AttendanceCheckResult>
+    suspend fun checkAttendance(
+        forceRefresh: Boolean = false,
+        triggerSource: String? = null
+    ): Result<AttendanceCheckResult>
 
     /**
      * Clears all session credentials, tokens, and cached state.

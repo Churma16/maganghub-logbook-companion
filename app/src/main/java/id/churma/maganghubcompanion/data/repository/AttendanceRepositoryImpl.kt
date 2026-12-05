@@ -61,6 +61,23 @@ class AttendanceRepositoryImpl(
         const val MENTOR_CHECK_TTL_MILLIS = 3 * 60 * 60 * 1000L // 3 hours
 
         /**
+         * Maps an internal trigger source identifier into a concise Indonesian label
+         * shown in the local activity audit log subtitle.
+         */
+        fun formatTriggerLabel(triggerSource: String?): String? = when (triggerSource) {
+            "alarm" -> "Alarm terjadwal"
+            "periodic" -> "Cron berkala"
+            "mentor_periodic" -> "Cron cek logbook pending"
+            "always_on" -> "Always-On (15m)"
+            "notification" -> "Aksi notifikasi"
+            "app_launch" -> "Buka aplikasi"
+            "widget" -> "Widget"
+            "manual" -> "Manual"
+            "login" -> "Login"
+            else -> null
+        }
+
+        /**
          * Pure function to determine whether mentor review fetch should be executed.
          * Throttled to at most once per 3 hours to conserve battery and API bandwidth.
          */
@@ -161,7 +178,10 @@ class AttendanceRepositoryImpl(
             }
         }
 
-    override suspend fun checkAttendance(forceRefresh: Boolean): Result<AttendanceCheckResult> =
+    override suspend fun checkAttendance(
+        forceRefresh: Boolean,
+        triggerSource: String?
+    ): Result<AttendanceCheckResult> =
         withContext(ioDispatcher) {
             try {
                 var currentToken = storage.getAccessToken()
@@ -216,6 +236,7 @@ class AttendanceRepositoryImpl(
                         throw reloginResult.exceptionOrNull() ?: e
                     }
 
+                    val sourceCode = triggerSource ?: if (forceRefresh) "manual" else "auto"
                     ActivityLogRecorder.record(
                         storage = storage,
                         category = ActivityLogCategory.STATUS_CHECK,
@@ -223,7 +244,7 @@ class AttendanceRepositoryImpl(
                         title = "Sesi SSO diperbarui",
                         subtitle = "Login ulang otomatis berhasil",
                         eventCode = "sso.refresh",
-                        rawDetails = "result=ok"
+                        rawDetails = "source=$sourceCode result=ok"
                     )
 
                     val refreshedToken = storage.getAccessToken().orEmpty()
@@ -353,14 +374,16 @@ class AttendanceRepositoryImpl(
                     approvedMentorReviewCount = approvedCount,
                     mentorSyncDebug = debugMsg
                 )
-                val sourceLabel = if (forceRefresh) "manual" else "auto"
-                val (checkSubtitle, rawResult) = when (status) {
+                val sourceLabel = triggerSource ?: if (forceRefresh) "manual" else "auto"
+                val triggerLabel = formatTriggerLabel(triggerSource)
+                val (statusText, rawResult) = when (status) {
                     AttendanceStatus.HADIR -> "Sudah lengkap" to "complete"
                     AttendanceStatus.BELUM_HADIR -> "Belum lengkap" to "incomplete"
                     AttendanceStatus.LIBUR -> "Hari libur" to "holiday"
                     AttendanceStatus.TIDAK_AKTIF -> "Magang tidak aktif" to "inactive"
                     AttendanceStatus.UNKNOWN -> "Status tidak diketahui" to "unknown"
                 }
+                val checkSubtitle = if (triggerLabel != null) "$statusText • $triggerLabel" else statusText
                 ActivityLogRecorder.record(
                     storage = storage,
                     category = ActivityLogCategory.STATUS_CHECK,
@@ -376,20 +399,23 @@ class AttendanceRepositoryImpl(
                 if (e is CancellationException) throw e
                 Log.e(TAG, "Attendance check failed", e)
                 val sanitizedErr = ActivityLogFormatter.sanitizeErrorDetail(e)
+                val sourceLabel = triggerSource ?: if (forceRefresh) "manual" else "auto"
+                val triggerLabel = formatTriggerLabel(triggerSource)
+                val errorBase = when (sanitizedErr) {
+                    "timeout" -> "Waktu habis, silakan coba lagi"
+                    "offline" -> "Tidak ada koneksi internet"
+                    "http=429" -> "Terlalu banyak permintaan (429)"
+                    "http=401" -> "Sesi kedaluwarsa (401)"
+                    else -> "Gagal mengambil data kehadiran"
+                }
                 ActivityLogRecorder.record(
                     storage = storage,
                     category = ActivityLogCategory.ERROR,
                     level = ActivityLogLevel.ERROR,
                     title = "Gagal terhubung ke Monev",
-                    subtitle = when (sanitizedErr) {
-                        "timeout" -> "Waktu habis, silakan coba lagi"
-                        "offline" -> "Tidak ada koneksi internet"
-                        "http=429" -> "Terlalu banyak permintaan (429)"
-                        "http=401" -> "Sesi kedaluwarsa (401)"
-                        else -> "Gagal mengambil data kehadiran"
-                    },
+                    subtitle = if (triggerLabel != null) "$errorBase • $triggerLabel" else errorBase,
                     eventCode = "monev.request",
-                    rawDetails = "source=${if (forceRefresh) "manual" else "auto"} err=$sanitizedErr"
+                    rawDetails = "source=$sourceLabel err=$sanitizedErr"
                 )
                 val cachedStatus = storage.getLastAttendanceStatus()
                 val cachedData = storage.getLastHomeData()

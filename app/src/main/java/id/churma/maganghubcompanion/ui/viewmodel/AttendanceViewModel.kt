@@ -71,7 +71,7 @@ class AttendanceViewModel(
     fun onOpenedFromWidget() {
         selectTab(0)
         if (repository.hasSavedCredentials()) {
-            checkAttendanceNow(silent = false)
+            checkAttendanceNow(silent = false, triggerSource = "widget")
         } else {
             triggerWidgetUpdate()
         }
@@ -139,7 +139,7 @@ class AttendanceViewModel(
 
         // Initial check if credentials are saved
         if (repository.hasSavedCredentials()) {
-            checkAttendanceNow(silent = true)
+            checkAttendanceNow(silent = true, triggerSource = "app_launch")
         } else {
             updateNextReminderString()
             triggerWidgetUpdate()
@@ -151,7 +151,10 @@ class AttendanceViewModel(
     /**
      * Triggers manual or automated attendance check.
      */
-    fun checkAttendanceNow(silent: Boolean = false) {
+    fun checkAttendanceNow(
+        silent: Boolean = false,
+        triggerSource: String = if (silent) "app_launch" else "manual"
+    ) {
         // If an automated silent check is already in progress, avoid duplicate concurrent network calls
         if (checkAttendanceJob?.isActive == true && silent) {
             return
@@ -161,7 +164,7 @@ class AttendanceViewModel(
             _uiState.update { it.copy(isChecking = true, errorMessage = null, successMessage = null) }
             triggerWidgetUpdate()
 
-            val result = repository.checkAttendance(forceRefresh = !silent)
+            val result = repository.checkAttendance(forceRefresh = !silent, triggerSource = triggerSource)
             result.fold(
                 onSuccess = { checkResult ->
                     _uiState.update { current ->
@@ -228,7 +231,7 @@ class AttendanceViewModel(
                     triggerWidgetUpdate()
                     syncAlwaysOnService()
                     // Immediately check attendance
-                    checkAttendanceNow(silent = false)
+                    checkAttendanceNow(silent = false, triggerSource = "login")
                 },
                 onFailure = { error ->
                     _uiState.update { current ->

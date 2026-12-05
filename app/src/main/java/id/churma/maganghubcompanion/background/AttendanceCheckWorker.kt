@@ -12,6 +12,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import androidx.work.workDataOf
 import id.churma.maganghubcompanion.MagangHubApp
 import id.churma.maganghubcompanion.data.api.RateLimitedException
 import id.churma.maganghubcompanion.data.api.UnauthorizedSessionException
@@ -39,6 +40,14 @@ class AttendanceCheckWorker(
         const val PERIODIC_WORK_NAME = "maganghub_periodic_attendance_check"
         const val IMMEDIATE_WORK_NAME = "maganghub_immediate_attendance_check"
 
+        const val KEY_TRIGGER_SOURCE = "trigger_source"
+        const val TRIGGER_PERIODIC = "periodic"
+        const val TRIGGER_MENTOR_PERIODIC = "mentor_periodic"
+        const val TRIGGER_ALARM = "alarm"
+        const val TRIGGER_ALWAYS_ON = "always_on"
+        const val TRIGGER_NOTIFICATION = "notification"
+        const val TRIGGER_MANUAL = "manual"
+
         /**
          * Enqueues a periodic background check (every 15-30 minutes) as a durable safety net.
          */
@@ -52,6 +61,7 @@ class AttendanceCheckWorker(
                 5, TimeUnit.MINUTES
             )
                 .setConstraints(constraints)
+                .setInputData(workDataOf(KEY_TRIGGER_SOURCE to TRIGGER_PERIODIC))
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
                 .build()
 
@@ -66,13 +76,14 @@ class AttendanceCheckWorker(
         /**
          * Enqueues an immediate one-time check.
          */
-        fun enqueueImmediateCheck(context: Context) {
+        fun enqueueImmediateCheck(context: Context, triggerSource: String = TRIGGER_MANUAL) {
             val constraints = Constraints.Builder()
                 .setRequiredNetworkType(NetworkType.CONNECTED)
                 .build()
 
             val workRequest = OneTimeWorkRequestBuilder<AttendanceCheckWorker>()
                 .setConstraints(constraints)
+                .setInputData(workDataOf(KEY_TRIGGER_SOURCE to triggerSource))
                 .build()
 
             WorkManager.getInstance(context).enqueueUniqueWork(
@@ -80,7 +91,7 @@ class AttendanceCheckWorker(
                 ExistingWorkPolicy.REPLACE,
                 workRequest
             )
-            Log.i(TAG, "Enqueued immediate OneTimeWorkRequest for attendance check.")
+            Log.i(TAG, "Enqueued immediate OneTimeWorkRequest for attendance check (source=$triggerSource).")
         }
 
         /**
@@ -167,7 +178,13 @@ class AttendanceCheckWorker(
                 return Result.retry()
             }
 
-            val checkResult = repository.checkAttendance(forceRefresh = false)
+            val rawTrigger = inputData.getString(KEY_TRIGGER_SOURCE) ?: TRIGGER_PERIODIC
+            val effectiveTrigger = if (isAttendanceAlreadyConfirmed && isMentorDue && rawTrigger == TRIGGER_PERIODIC) {
+                TRIGGER_MENTOR_PERIODIC
+            } else {
+                rawTrigger
+            }
+            val checkResult = repository.checkAttendance(forceRefresh = false, triggerSource = effectiveTrigger)
 
             if (checkResult.isFailure) {
                 val exception = checkResult.exceptionOrNull()
