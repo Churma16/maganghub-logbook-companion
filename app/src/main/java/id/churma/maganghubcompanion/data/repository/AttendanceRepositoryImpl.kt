@@ -73,10 +73,10 @@ class AttendanceRepositoryImpl(
          * shown in the local activity audit log subtitle.
          */
         fun formatTriggerLabel(triggerSource: String?): String? = when (triggerSource) {
-            "alarm" -> "Alarm terjadwal"
-            "periodic" -> "Cron berkala"
-            "mentor_periodic" -> "Cron cek logbook pending"
-            "always_on" -> "Always-On (15m)"
+            "alarm" -> "Alarm pengingat"
+            "periodic" -> "Cek berkala (30m)"
+            "mentor_periodic" -> "Jadwal cek mentor"
+            "always_on" -> "Widget tetap aktif (15m)"
             "notification" -> "Aksi notifikasi"
             "app_launch" -> "Buka aplikasi"
             "widget" -> "Widget"
