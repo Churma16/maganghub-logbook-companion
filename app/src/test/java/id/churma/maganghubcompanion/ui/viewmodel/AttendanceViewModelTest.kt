@@ -1,5 +1,6 @@
 package id.churma.maganghubcompanion.ui.viewmodel
 
+import id.churma.maganghubcompanion.data.model.ActivityLogEntry
 import id.churma.maganghubcompanion.data.model.AttendanceCheckResult
 import id.churma.maganghubcompanion.data.model.AttendanceHomeData
 import id.churma.maganghubcompanion.data.model.AttendanceStatus
@@ -46,6 +47,9 @@ class AttendanceViewModelTest {
         private val _themeModeFlow = MutableStateFlow(ThemeMode.SYSTEM)
         override val themeModeFlow: StateFlow<ThemeMode> = _themeModeFlow
 
+        private val _activityLogsFlow = MutableStateFlow<List<ActivityLogEntry>>(emptyList())
+        override val activityLogsFlow: StateFlow<List<ActivityLogEntry>> = _activityLogsFlow
+
         private var cachedHomeData: AttendanceHomeData? = null
         private var cachedStatus: AttendanceStatus = AttendanceStatus.UNKNOWN
         private var cachedTimestamp: Long = 0L
@@ -59,7 +63,10 @@ class AttendanceViewModelTest {
             return Result.success("token_abc")
         }
 
-        override suspend fun checkAttendance(forceRefresh: Boolean): Result<AttendanceCheckResult> {
+        override suspend fun checkAttendance(
+            forceRefresh: Boolean,
+            triggerSource: String?
+        ): Result<AttendanceCheckResult> {
             val data = AttendanceHomeData(activeInternship = true, hasAttendance = true, date = "2026-11-24")
             val status = AttendanceStatus.HADIR
             cachedHomeData = data

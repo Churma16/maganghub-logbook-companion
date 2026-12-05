@@ -5,6 +5,9 @@ import android.content.Context
 import android.content.Intent
 import android.util.Log
 import id.churma.maganghubcompanion.MagangHubApp
+import id.churma.maganghubcompanion.data.model.ActivityLogCategory
+import id.churma.maganghubcompanion.data.model.ActivityLogLevel
+import id.churma.maganghubcompanion.util.ActivityLogRecorder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -25,7 +28,7 @@ class AttendanceAlarmReceiver : BroadcastReceiver() {
         when (action) {
             AttendanceAlarmScheduler.ACTION_ALARM_TRIGGER -> {
                 Log.i(TAG, "Alarm triggered: enqueuing immediate attendance verification...")
-                AttendanceCheckWorker.enqueueImmediateCheck(context)
+                AttendanceCheckWorker.enqueueImmediateCheck(context, AttendanceCheckWorker.TRIGGER_ALARM)
             }
             NotificationHelper.ACTION_CHECK_NOW -> {
                 Log.i(TAG, "User triggered 'Sudah isi' / 'Cek Ulang' from notification action")
@@ -34,7 +37,7 @@ class AttendanceAlarmReceiver : BroadcastReceiver() {
                 } catch (e: Exception) {
                     Log.w(TAG, "Could not show check toast", e)
                 }
-                AttendanceCheckWorker.enqueueImmediateCheck(context)
+                AttendanceCheckWorker.enqueueImmediateCheck(context, AttendanceCheckWorker.TRIGGER_NOTIFICATION)
             }
             NotificationHelper.ACTION_SNOOZE_30 -> {
                 val interval = try {
@@ -48,6 +51,14 @@ class AttendanceAlarmReceiver : BroadcastReceiver() {
                     Log.w(TAG, "Could not show snooze toast", e)
                 }
                 AttendanceAlarmScheduler.snooze(context, effectiveInterval)
+                ActivityLogRecorder.record(
+                    category = ActivityLogCategory.REMINDER,
+                    level = ActivityLogLevel.INFO,
+                    title = "Pengingat ditunda",
+                    subtitle = "Ditunda $effectiveInterval menit dari notifikasi",
+                    eventCode = "reminder.snooze",
+                    rawDetails = "interval=${effectiveInterval}m"
+                )
             }
             NotificationHelper.ACTION_SNOOZE_MENTOR_ONE_DAY -> {
                 Log.i(TAG, "User triggered 'Tunda 1 Hari' mentor reminder snooze")

@@ -1,7 +1,7 @@
 # Proguard rules for MagangHub Android
 
-# Preserve line numbers and source file attributes for actionable crash stacktraces
--keepattributes SourceFile,LineNumberTable
+# Preserve line numbers, source file, and generic signatures for Gson / crash stacktraces
+-keepattributes SourceFile,LineNumberTable,Signature,InnerClasses,EnclosingMethod
 
 # Gson serialization / deserialization protection
 -keepclassmembers class * {

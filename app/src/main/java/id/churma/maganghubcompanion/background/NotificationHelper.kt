@@ -16,7 +16,10 @@ import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import id.churma.maganghubcompanion.R
+import id.churma.maganghubcompanion.data.model.ActivityLogCategory
+import id.churma.maganghubcompanion.data.model.ActivityLogLevel
 import id.churma.maganghubcompanion.ui.MainActivity
+import id.churma.maganghubcompanion.util.ActivityLogRecorder
 import id.churma.maganghubcompanion.widget.WidgetDataSnapshot
 import java.time.Duration
 import java.time.ZonedDateTime
@@ -292,6 +295,14 @@ object NotificationHelper {
 
         try {
             NotificationManagerCompat.from(context).notify(NOTIFICATION_ID_REMINDER, builder.build())
+            ActivityLogRecorder.record(
+                category = ActivityLogCategory.REMINDER,
+                level = ActivityLogLevel.INFO,
+                title = "Pengingat terkirim",
+                subtitle = "Presensi dan logbook belum lengkap",
+                eventCode = "reminder.sent",
+                rawDetails = "type=daily status=incomplete"
+            )
         } catch (e: SecurityException) {
             // POST_NOTIFICATIONS permission not granted yet by user
         }
@@ -332,6 +343,14 @@ object NotificationHelper {
 
         try {
             NotificationManagerCompat.from(context).notify(NOTIFICATION_ID_CONFIRMATION, builder.build())
+            ActivityLogRecorder.record(
+                category = ActivityLogCategory.REMINDER,
+                level = ActivityLogLevel.INFO,
+                title = "Pengingat dihentikan",
+                subtitle = "Presensi dan logbook hari ini sudah lengkap",
+                eventCode = "reminder.stopped",
+                rawDetails = "status=complete"
+            )
         } catch (e: SecurityException) {
             // POST_NOTIFICATIONS permission not granted yet
         }
@@ -370,6 +389,14 @@ object NotificationHelper {
 
         try {
             NotificationManagerCompat.from(context).notify(NOTIFICATION_ID_AUTH_ALERT, builder.build())
+            ActivityLogRecorder.record(
+                category = ActivityLogCategory.ERROR,
+                level = ActivityLogLevel.ERROR,
+                title = "Sesi MagangHub kedaluwarsa",
+                subtitle = "Perlu login ulang di aplikasi",
+                eventCode = "sso.session",
+                rawDetails = "status=expired http=401"
+            )
         } catch (e: SecurityException) {
             // Permission not granted
         }
@@ -437,6 +464,14 @@ object NotificationHelper {
 
         try {
             NotificationManagerCompat.from(context).notify(NOTIFICATION_ID_MENTOR_REMINDER, builder.build())
+            ActivityLogRecorder.record(
+                category = ActivityLogCategory.REMINDER,
+                level = ActivityLogLevel.INFO,
+                title = "Pengingat approval mentor terkirim",
+                subtitle = "$pendingCount laporan menunggu persetujuan",
+                eventCode = "reminder.sent",
+                rawDetails = "type=mentor pending=$pendingCount"
+            )
         } catch (e: SecurityException) {
             // POST_NOTIFICATIONS permission not granted yet
         }
@@ -525,6 +560,14 @@ object NotificationHelper {
 
         try {
             NotificationManagerCompat.from(context).notify(NOTIFICATION_ID_MENTOR_APPROVAL, builder.build())
+            ActivityLogRecorder.record(
+                category = ActivityLogCategory.STATUS_CHECK,
+                level = ActivityLogLevel.INFO,
+                title = "Logbook disetujui mentor",
+                subtitle = "$approvedCount laporan telah disetujui",
+                eventCode = "mentor.approved",
+                rawDetails = "approved=$approvedCount"
+            )
         } catch (e: SecurityException) {
             // POST_NOTIFICATIONS permission not granted yet
         }

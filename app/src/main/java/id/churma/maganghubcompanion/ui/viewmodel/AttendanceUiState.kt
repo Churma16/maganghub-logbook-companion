@@ -1,5 +1,6 @@
 package id.churma.maganghubcompanion.ui.viewmodel
 
+import id.churma.maganghubcompanion.data.model.ActivityLogEntry
 import id.churma.maganghubcompanion.data.model.AttendanceHomeData
 import id.churma.maganghubcompanion.data.model.AttendanceStatus
 import id.churma.maganghubcompanion.data.model.DailyWorkPhase
@@ -36,7 +37,9 @@ data class AttendanceUiState(
     val activeLegalDocument: LegalDocumentType? = null,
     val isTestNotificationSheetOpen: Boolean = false,
     val updateCheckState: UpdateCheckState = UpdateCheckState.Idle,
-    val lastUpdateCheckTimestamp: Long = 0L
+    val lastUpdateCheckTimestamp: Long = 0L,
+    val activityLogs: List<ActivityLogEntry> = emptyList(),
+    val isActivityLogOpen: Boolean = false
 ) {
     val isAttended: Boolean
         get() = attendanceStatus == AttendanceStatus.HADIR

@@ -9,9 +9,14 @@ import id.churma.maganghubcompanion.data.api.MagangHubApiClient
 import id.churma.maganghubcompanion.data.api.UnauthorizedSessionException
 import id.churma.maganghubcompanion.data.api.UpdateApiClient
 import id.churma.maganghubcompanion.data.api.UpdateApiClientImpl
+import id.churma.maganghubcompanion.data.model.ActivityLogCategory
+import id.churma.maganghubcompanion.data.model.ActivityLogEntry
+import id.churma.maganghubcompanion.data.model.ActivityLogFormatter
+import id.churma.maganghubcompanion.data.model.ActivityLogLevel
 import id.churma.maganghubcompanion.data.model.AttendanceCheckResult
 import id.churma.maganghubcompanion.data.model.AttendanceHomeData
 import id.churma.maganghubcompanion.data.model.AttendanceStatus
+import id.churma.maganghubcompanion.util.ActivityLogRecorder
 import id.churma.maganghubcompanion.data.model.FeedbackRequest
 import id.churma.maganghubcompanion.data.model.FeedbackResponse
 import id.churma.maganghubcompanion.data.model.ReminderSettings
@@ -54,6 +59,23 @@ class AttendanceRepositoryImpl(
     companion object {
         private const val TAG = "AttendanceRepo"
         const val MENTOR_CHECK_TTL_MILLIS = 3 * 60 * 60 * 1000L // 3 hours
+
+        /**
+         * Maps an internal trigger source identifier into a concise Indonesian label
+         * shown in the local activity audit log subtitle.
+         */
+        fun formatTriggerLabel(triggerSource: String?): String? = when (triggerSource) {
+            "alarm" -> "Alarm terjadwal"
+            "periodic" -> "Cron berkala"
+            "mentor_periodic" -> "Cron cek logbook pending"
+            "always_on" -> "Always-On (15m)"
+            "notification" -> "Aksi notifikasi"
+            "app_launch" -> "Buka aplikasi"
+            "widget" -> "Widget"
+            "manual" -> "Manual"
+            "login" -> "Login"
+            else -> null
+        }
 
         /**
          * Pure function to determine whether mentor review fetch should be executed.
@@ -117,6 +139,12 @@ class AttendanceRepositoryImpl(
     private val _themeModeFlow = MutableStateFlow(storage.getThemeMode())
     override val themeModeFlow: StateFlow<ThemeMode> = _themeModeFlow.asStateFlow()
 
+    override val activityLogsFlow: StateFlow<List<ActivityLogEntry>> = storage.activityLogsFlow
+
+    override fun getActivityLogs(): List<ActivityLogEntry> = storage.getActivityLogs()
+
+    override fun clearActivityLogs() = storage.clearActivityLogs()
+
     override suspend fun login(username: String, password: String): Result<String> =
         withContext(ioDispatcher) {
             authMutex.withLock {
@@ -150,7 +178,10 @@ class AttendanceRepositoryImpl(
             }
         }
 
-    override suspend fun checkAttendance(forceRefresh: Boolean): Result<AttendanceCheckResult> =
+    override suspend fun checkAttendance(
+        forceRefresh: Boolean,
+        triggerSource: String?
+    ): Result<AttendanceCheckResult> =
         withContext(ioDispatcher) {
             try {
                 var currentToken = storage.getAccessToken()
@@ -204,6 +235,17 @@ class AttendanceRepositoryImpl(
                     if (reloginResult.isFailure) {
                         throw reloginResult.exceptionOrNull() ?: e
                     }
+
+                    val sourceCode = triggerSource ?: if (forceRefresh) "manual" else "auto"
+                    ActivityLogRecorder.record(
+                        storage = storage,
+                        category = ActivityLogCategory.STATUS_CHECK,
+                        level = ActivityLogLevel.INFO,
+                        title = "Sesi SSO diperbarui",
+                        subtitle = "Login ulang otomatis berhasil",
+                        eventCode = "sso.refresh",
+                        rawDetails = "source=$sourceCode result=ok"
+                    )
 
                     val refreshedToken = storage.getAccessToken().orEmpty()
                     currentToken = refreshedToken
@@ -332,10 +374,49 @@ class AttendanceRepositoryImpl(
                     approvedMentorReviewCount = approvedCount,
                     mentorSyncDebug = debugMsg
                 )
+                val sourceLabel = triggerSource ?: if (forceRefresh) "manual" else "auto"
+                val triggerLabel = formatTriggerLabel(triggerSource)
+                val (statusText, rawResult) = when (status) {
+                    AttendanceStatus.HADIR -> "Sudah lengkap" to "complete"
+                    AttendanceStatus.BELUM_HADIR -> "Belum lengkap" to "incomplete"
+                    AttendanceStatus.LIBUR -> "Hari libur" to "holiday"
+                    AttendanceStatus.TIDAK_AKTIF -> "Magang tidak aktif" to "inactive"
+                    AttendanceStatus.UNKNOWN -> "Status tidak diketahui" to "unknown"
+                }
+                val checkSubtitle = if (triggerLabel != null) "$statusText • $triggerLabel" else statusText
+                ActivityLogRecorder.record(
+                    storage = storage,
+                    category = ActivityLogCategory.STATUS_CHECK,
+                    level = ActivityLogLevel.INFO,
+                    title = if (forceRefresh) "Cek status manual" else "Cek status otomatis",
+                    subtitle = checkSubtitle,
+                    eventCode = "status.check",
+                    rawDetails = "source=$sourceLabel result=$rawResult",
+                    timestampMillis = now
+                )
                 Result.success(result)
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 Log.e(TAG, "Attendance check failed", e)
+                val sanitizedErr = ActivityLogFormatter.sanitizeErrorDetail(e)
+                val sourceLabel = triggerSource ?: if (forceRefresh) "manual" else "auto"
+                val triggerLabel = formatTriggerLabel(triggerSource)
+                val errorBase = when (sanitizedErr) {
+                    "timeout" -> "Waktu habis, silakan coba lagi"
+                    "offline" -> "Tidak ada koneksi internet"
+                    "http=429" -> "Terlalu banyak permintaan (429)"
+                    "http=401" -> "Sesi kedaluwarsa (401)"
+                    else -> "Gagal mengambil data kehadiran"
+                }
+                ActivityLogRecorder.record(
+                    storage = storage,
+                    category = ActivityLogCategory.ERROR,
+                    level = ActivityLogLevel.ERROR,
+                    title = "Gagal terhubung ke Monev",
+                    subtitle = if (triggerLabel != null) "$errorBase • $triggerLabel" else errorBase,
+                    eventCode = "monev.request",
+                    rawDetails = "source=$sourceLabel err=$sanitizedErr"
+                )
                 val cachedStatus = storage.getLastAttendanceStatus()
                 val cachedData = storage.getLastHomeData()
                 val cachedTime = storage.getLastCheckTimestamp()
