@@ -6,6 +6,7 @@ import id.churma.maganghubcompanion.data.api.AttendanceItem
 import id.churma.maganghubcompanion.data.api.FeedbackApiClient
 import id.churma.maganghubcompanion.data.api.FeedbackApiClientImpl
 import id.churma.maganghubcompanion.data.api.MagangHubApiClient
+import id.churma.maganghubcompanion.data.api.RateLimitedException
 import id.churma.maganghubcompanion.data.api.UnauthorizedSessionException
 import id.churma.maganghubcompanion.data.api.UpdateApiClient
 import id.churma.maganghubcompanion.data.api.UpdateApiClientImpl
@@ -117,11 +118,19 @@ class AttendanceRepositoryImpl(
         }
 
         fun isRecoverableWithFallback(e: Exception): Boolean {
-            if (e is CancellationException || e is UnauthorizedSessionException) return false
+            if (e is CancellationException || e is UnauthorizedSessionException || e is RateLimitedException) return false
             if (e is java.net.SocketTimeoutException || e is java.net.UnknownHostException || e is java.net.ConnectException) {
                 return false
             }
             return true
+        }
+
+        private fun sanitizeErrorMessage(sanitizedErr: String, defaultMessage: String): String = when (sanitizedErr) {
+            "timeout" -> "Waktu habis, silakan coba lagi"
+            "offline" -> "Tidak ada koneksi internet"
+            "http=429" -> "Terlalu banyak permintaan (429)"
+            "http=401" -> "Sesi kedaluwarsa (401)"
+            else -> defaultMessage
         }
 
         fun maskUsername(raw: String): String {
@@ -253,7 +262,8 @@ class AttendanceRepositoryImpl(
         todayDate: String?,
         participantId: String?,
         startDate: String?,
-        endDate: String?
+        endDate: String?,
+        throwOnError: Boolean = false
     ): MentorSyncResult {
         var pendingCount = storage.getPendingMentorReviewCount()
         var approvedCount = 0
@@ -275,6 +285,7 @@ class AttendanceRepositoryImpl(
         )
         var attendances = emptyList<AttendanceItem>()
         var fetchError: String? = null
+        var lastException: Exception? = null
 
         for ((index, tier) in tiers.withIndex()) {
             try {
@@ -286,11 +297,14 @@ class AttendanceRepositoryImpl(
                     limit = tier.limit
                 )
                 fetchError = null
+                lastException = null
                 break
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 if (e is UnauthorizedSessionException) throw e
+                if (e is RateLimitedException) throw e
                 fetchError = e.message ?: e.javaClass.simpleName
+                lastException = e
                 if (!isRecoverableWithFallback(e) || index == tiers.lastIndex) {
                     Log.w(TAG, "fetchAttendances aborted on tier ${tier.name}: $fetchError")
                     break
@@ -315,6 +329,9 @@ class AttendanceRepositoryImpl(
         } else {
             debugMsg = "pId=$pIdMask, err=$fetchError"
             storage.saveLastMentorSyncDebug(debugMsg)
+            if (throwOnError) {
+                throw (lastException ?: IllegalStateException(fetchError))
+            }
         }
 
         return MentorSyncResult(pendingCount, approvedCount, debugMsg)
@@ -433,13 +450,7 @@ class AttendanceRepositoryImpl(
                 Log.e(TAG, "Attendance check failed", e)
                 val sanitizedErr = ActivityLogFormatter.sanitizeErrorDetail(e)
                 val triggerLabel = formatTriggerLabel(triggerSource)
-                val errorBase = when (sanitizedErr) {
-                    "timeout" -> "Waktu habis, silakan coba lagi"
-                    "offline" -> "Tidak ada koneksi internet"
-                    "http=429" -> "Terlalu banyak permintaan (429)"
-                    "http=401" -> "Sesi kedaluwarsa (401)"
-                    else -> "Gagal mengambil data kehadiran"
-                }
+                val errorBase = sanitizeErrorMessage(sanitizedErr, "Gagal mengambil data kehadiran")
                 ActivityLogRecorder.record(
                     storage = storage,
                     category = ActivityLogCategory.ERROR,
@@ -482,7 +493,8 @@ class AttendanceRepositoryImpl(
                     todayDate = cachedHome?.date,
                     participantId = storage.getParticipantId(),
                     startDate = storage.getInternshipStartDate(),
-                    endDate = storage.getInternshipEndDate()
+                    endDate = storage.getInternshipEndDate(),
+                    throwOnError = true
                 )
             }
             _sessionFlow.value = storage.getUserSession()
@@ -513,13 +525,7 @@ class AttendanceRepositoryImpl(
             Log.e(TAG, "Pending mentor review sync failed", e)
             val sanitizedErr = ActivityLogFormatter.sanitizeErrorDetail(e)
             val triggerLabel = formatTriggerLabel(triggerSource)
-            val errorBase = when (sanitizedErr) {
-                "timeout" -> "Waktu habis, silakan coba lagi"
-                "offline" -> "Tidak ada koneksi internet"
-                "http=429" -> "Terlalu banyak permintaan (429)"
-                "http=401" -> "Sesi kedaluwarsa (401)"
-                else -> "Gagal memeriksa logbook pending"
-            }
+            val errorBase = sanitizeErrorMessage(sanitizedErr, "Gagal memeriksa logbook pending")
             ActivityLogRecorder.record(
                 storage = storage,
                 category = ActivityLogCategory.ERROR,

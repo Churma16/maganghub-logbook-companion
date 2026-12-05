@@ -110,6 +110,17 @@ class AttendanceCheckWorker(
             return cachedHasAttendance || cachedIsHolidayOrOff || !cachedActiveInternship
         }
 
+        fun shouldSkipAttendanceCheck(
+            todayDateString: String,
+            cachedHomeData: AttendanceHomeData?
+        ): Boolean = shouldSkipAttendanceCheck(
+            todayDateString = todayDateString,
+            cachedDate = cachedHomeData?.date,
+            cachedHasAttendance = cachedHomeData?.hasAttendance == true,
+            cachedIsHolidayOrOff = cachedHomeData?.let { it.isHoliday || it.isScheduledOffDay } == true,
+            cachedActiveInternship = cachedHomeData?.activeInternship ?: true
+        )
+
         /**
          * Pure function to determine whether network check should be skipped.
          * Returns true only when today's attendance has been confirmed AND mentor check is not due.
@@ -146,10 +157,7 @@ class AttendanceCheckWorker(
 
         val isAttendanceAlreadyConfirmed = shouldSkipAttendanceCheck(
             todayDateString = todayDateString,
-            cachedDate = cachedHomeData?.date,
-            cachedHasAttendance = cachedHomeData?.hasAttendance == true,
-            cachedIsHolidayOrOff = cachedHomeData?.let { it.isHoliday || it.isScheduledOffDay } == true,
-            cachedActiveInternship = cachedHomeData?.activeInternship ?: true
+            cachedHomeData = cachedHomeData
         )
 
         val lastMentorCheck = try {

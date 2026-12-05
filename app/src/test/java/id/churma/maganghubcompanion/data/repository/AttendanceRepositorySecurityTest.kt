@@ -1,5 +1,12 @@
 package id.churma.maganghubcompanion.data.repository
 
+import android.content.SharedPreferences
+import id.churma.maganghubcompanion.data.api.MagangHubApiClient
+import id.churma.maganghubcompanion.data.api.RateLimitedException
+import id.churma.maganghubcompanion.data.storage.EncryptedPreferences
+import kotlinx.coroutines.test.runTest
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -96,8 +103,9 @@ class AttendanceRepositorySecurityTest {
         // Coroutine cancellation must never be swallowed or retried
         assertFalse(AttendanceRepositoryImpl.isRecoverableWithFallback(kotlinx.coroutines.CancellationException("Job cancelled")))
 
-        // Expired auth cannot be recovered by changing query params
+        // Expired auth or rate limiting cannot be recovered by changing query params
         assertFalse(AttendanceRepositoryImpl.isRecoverableWithFallback(id.churma.maganghubcompanion.data.api.UnauthorizedSessionException("Session expired")))
+        assertFalse(AttendanceRepositoryImpl.isRecoverableWithFallback(RateLimitedException(60)))
 
         // Network connection / timeout failures cannot be recovered by changing query params
         assertFalse(AttendanceRepositoryImpl.isRecoverableWithFallback(java.net.SocketTimeoutException("Read timed out")))
@@ -109,5 +117,123 @@ class AttendanceRepositorySecurityTest {
         assertTrue(AttendanceRepositoryImpl.isRecoverableWithFallback(java.io.IOException("HTTP 422 Unprocessable Entity")))
         assertTrue(AttendanceRepositoryImpl.isRecoverableWithFallback(java.io.IOException("HTTP 500 Internal Server Error")))
         assertTrue(AttendanceRepositoryImpl.isRecoverableWithFallback(com.google.gson.JsonParseException("Malformed JSON")))
+    }
+
+    @Test
+    fun testSyncPendingMentorReviews_SuccessUpdatesCountAndTimestamp() = runTest {
+        val server = MockWebServer()
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"data":[{"date":"2026-12-01","approval_status":"SUBMITTED","status":"PRESENT"},{"date":"2026-12-02","approval_status":"APPROVED","status":"PRESENT"}]}""")
+        )
+        server.start()
+        try {
+            val prefs = createInMemoryEncryptedPrefs(token = "valid_token")
+            val repo = AttendanceRepositoryImpl(
+                apiClient = MagangHubApiClient(apiBaseUrl = server.url("/").toString().trimEnd('/')),
+                storage = prefs
+            )
+
+            val result = repo.syncPendingMentorReviews(triggerSource = "mentor_periodic")
+
+            assertTrue(result.isSuccess)
+            assertEquals(1, result.getOrNull()?.pendingCount)
+            assertEquals(1, prefs.getPendingMentorReviewCount())
+            assertTrue(prefs.getLastMentorCheckTimestamp() > 0L)
+            assertEquals(1, server.requestCount)
+            assertEquals("mentor.check", prefs.getActivityLogs().firstOrNull()?.eventCode)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun testSyncPendingMentorReviews_RateLimitedPropagatesFailureWithoutRetriesOrTimestampUpdate() = runTest {
+        val server = MockWebServer()
+        server.enqueue(MockResponse().setResponseCode(429).addHeader("Retry-After", "120"))
+        server.start()
+        try {
+            val prefs = createInMemoryEncryptedPrefs(token = "valid_token")
+            prefs.saveLastMentorCheckTimestamp(12345L)
+            val repo = AttendanceRepositoryImpl(
+                apiClient = MagangHubApiClient(apiBaseUrl = server.url("/").toString().trimEnd('/')),
+                storage = prefs
+            )
+
+            val result = repo.syncPendingMentorReviews(triggerSource = "mentor_periodic")
+
+            assertTrue(result.isFailure)
+            assertTrue(result.exceptionOrNull() is RateLimitedException)
+            assertEquals(12345L, prefs.getLastMentorCheckTimestamp())
+            // Must not retry across fallback tiers on HTTP 429
+            assertEquals(1, server.requestCount)
+            assertEquals("mentor.request", prefs.getActivityLogs().firstOrNull()?.eventCode)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun testSyncPendingMentorReviews_ServerErrorPropagatesFailureAndPreservesTimestamp() = runTest {
+        val server = MockWebServer()
+        repeat(4) {
+            server.enqueue(MockResponse().setResponseCode(500).setBody("""{"message":"Internal Server Error"}"""))
+        }
+        server.start()
+        try {
+            val prefs = createInMemoryEncryptedPrefs(token = "valid_token")
+            prefs.saveLastMentorCheckTimestamp(54321L)
+            val repo = AttendanceRepositoryImpl(
+                apiClient = MagangHubApiClient(apiBaseUrl = server.url("/").toString().trimEnd('/')),
+                storage = prefs
+            )
+
+            val result = repo.syncPendingMentorReviews(triggerSource = "periodic")
+
+            assertTrue(result.isFailure)
+            assertEquals(54321L, prefs.getLastMentorCheckTimestamp())
+            assertEquals("mentor.request", prefs.getActivityLogs().firstOrNull()?.eventCode)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    private fun createInMemoryEncryptedPrefs(token: String): EncryptedPreferences {
+        val data = mutableMapOf<String, Any?>()
+        val prefs = object : SharedPreferences {
+            override fun getAll(): MutableMap<String, *> = data
+            override fun getString(key: String?, defValue: String?): String? = data[key] as? String ?: defValue
+            override fun getStringSet(key: String?, defValues: MutableSet<String>?): MutableSet<String>? = defValues
+            override fun getInt(key: String?, defValue: Int): Int = data[key] as? Int ?: defValue
+            override fun getLong(key: String?, defValue: Long): Long = data[key] as? Long ?: defValue
+            override fun getFloat(key: String?, defValue: Float): Float = data[key] as? Float ?: defValue
+            override fun getBoolean(key: String?, defValue: Boolean): Boolean = data[key] as? Boolean ?: defValue
+            override fun contains(key: String?): Boolean = data.containsKey(key)
+            override fun edit(): SharedPreferences.Editor = object : SharedPreferences.Editor {
+                private val temp = mutableMapOf<String, Any?>()
+                private val removed = mutableSetOf<String>()
+                private var clearAll = false
+                override fun putString(key: String, value: String?): SharedPreferences.Editor = apply { temp[key] = value }
+                override fun putStringSet(key: String, values: MutableSet<String>?): SharedPreferences.Editor = this
+                override fun putInt(key: String, value: Int): SharedPreferences.Editor = apply { temp[key] = value }
+                override fun putLong(key: String, value: Long): SharedPreferences.Editor = apply { temp[key] = value }
+                override fun putFloat(key: String, value: Float): SharedPreferences.Editor = apply { temp[key] = value }
+                override fun putBoolean(key: String, value: Boolean): SharedPreferences.Editor = apply { temp[key] = value }
+                override fun remove(key: String): SharedPreferences.Editor = apply { removed.add(key) }
+                override fun clear(): SharedPreferences.Editor = apply { clearAll = true }
+                override fun commit(): Boolean { apply(); return true }
+                override fun apply() {
+                    if (clearAll) data.clear()
+                    removed.forEach { data.remove(it) }
+                    temp.forEach { (k, v) -> if (v == null) data.remove(k) else data[k] = v }
+                }
+            }
+            override fun registerOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) {}
+            override fun unregisterOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) {}
+        }
+        return EncryptedPreferences(prefsOverride = prefs).apply {
+            saveAccessToken(token)
+        }
     }
 }
