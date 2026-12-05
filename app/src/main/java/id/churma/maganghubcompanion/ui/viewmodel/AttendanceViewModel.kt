@@ -598,7 +598,6 @@ class AttendanceViewModel(
             )
         }
     }
-
     /**
      * Formats the last update check timestamp to a human-readable Indonesian string.
      * Returns "Terakhir dicek hari ini, HH:mm WIB" or "Terakhir dicek dd MMM, HH:mm WIB".
