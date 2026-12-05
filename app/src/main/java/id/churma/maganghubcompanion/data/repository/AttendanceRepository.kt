@@ -2,6 +2,7 @@ package id.churma.maganghubcompanion.data.repository
 
 import id.churma.maganghubcompanion.data.model.ActivityLogEntry
 import id.churma.maganghubcompanion.data.model.AttendanceCheckResult
+import id.churma.maganghubcompanion.data.model.MentorSyncResult
 import id.churma.maganghubcompanion.data.model.AttendanceHomeData
 import id.churma.maganghubcompanion.data.model.AttendanceStatus
 import id.churma.maganghubcompanion.data.model.FeedbackRequest
@@ -46,6 +47,14 @@ interface AttendanceRepository {
         forceRefresh: Boolean = false,
         triggerSource: String? = null
     ): Result<AttendanceCheckResult>
+
+    /**
+     * Synchronizes pending mentor review count without fetching today's attendance status.
+     * Used when daily attendance is already settled (attended, holiday, or inactive).
+     */
+    suspend fun syncPendingMentorReviews(
+        triggerSource: String? = null
+    ): Result<MentorSyncResult>
 
     /**
      * Clears all session credentials, tokens, and cached state.

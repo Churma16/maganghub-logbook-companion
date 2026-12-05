@@ -225,7 +225,10 @@ object AttendanceAlarmScheduler {
 
         val hasAttendedToday = cachedHomeData != null &&
             cachedHomeData.date == todayDateString &&
-            cachedHomeData.hasAttendance
+            (cachedHomeData.hasAttendance ||
+                cachedHomeData.isHoliday ||
+                cachedHomeData.isScheduledOffDay ||
+                !cachedHomeData.activeInternship)
 
         val jitterMinutes = kotlin.random.Random.nextInt(-3, 4)
         val deviceSeed = try {

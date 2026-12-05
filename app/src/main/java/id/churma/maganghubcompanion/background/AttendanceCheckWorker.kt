@@ -96,15 +96,18 @@ class AttendanceCheckWorker(
 
         /**
          * Pure function to determine whether network attendance check should be skipped.
-         * Skips network call only if today's attendance has ALREADY been confirmed.
+         * Skips network call when today's status is already settled (attended, holiday/off-day, or inactive internship).
          * Does NOT skip outside reminder window if not attended yet, allowing daytime attendance sync.
          */
         fun shouldSkipAttendanceCheck(
             todayDateString: String,
             cachedDate: String?,
-            cachedHasAttendance: Boolean
+            cachedHasAttendance: Boolean,
+            cachedIsHolidayOrOff: Boolean = false,
+            cachedActiveInternship: Boolean = true
         ): Boolean {
-            return cachedDate == todayDateString && cachedHasAttendance
+            if (cachedDate != todayDateString) return false
+            return cachedHasAttendance || cachedIsHolidayOrOff || !cachedActiveInternship
         }
 
         /**
@@ -144,7 +147,9 @@ class AttendanceCheckWorker(
         val isAttendanceAlreadyConfirmed = shouldSkipAttendanceCheck(
             todayDateString = todayDateString,
             cachedDate = cachedHomeData?.date,
-            cachedHasAttendance = cachedHomeData?.hasAttendance == true
+            cachedHasAttendance = cachedHomeData?.hasAttendance == true,
+            cachedIsHolidayOrOff = cachedHomeData?.let { it.isHoliday || it.isScheduledOffDay } == true,
+            cachedActiveInternship = cachedHomeData?.activeInternship ?: true
         )
 
         val lastMentorCheck = try {
@@ -152,9 +157,11 @@ class AttendanceCheckWorker(
         } catch (_: Exception) {
             0L
         }
+        val mentorTtlMillis = AttendanceRepositoryImpl.mentorTtlMillis(settings)
         val isMentorDue = AttendanceRepositoryImpl.isMentorCheckDue(
             currentTimeMillis = System.currentTimeMillis(),
-            lastCheckMillis = lastMentorCheck
+            lastCheckMillis = lastMentorCheck,
+            ttlMillis = mentorTtlMillis
         )
 
         val shouldSkip = shouldSkipNetworkCheck(
@@ -165,10 +172,10 @@ class AttendanceCheckWorker(
 
         val homeData: AttendanceHomeData?
         var pendingMentorCount: Int? = null
-        var resultData: AttendanceCheckResult? = null
+        var approvedMentorCount = 0
 
         if (shouldSkip) {
-            Log.i(TAG, "Today's attendance confirmed ($todayDateString) and mentor check not due. Skipping network check to save battery.")
+            Log.i(TAG, "Today's status settled ($todayDateString) and mentor check not due. Skipping network check to save battery.")
             homeData = cachedHomeData
         } else {
             val repository = try {
@@ -184,21 +191,37 @@ class AttendanceCheckWorker(
             } else {
                 rawTrigger
             }
-            val checkResult = repository.checkAttendance(forceRefresh = false, triggerSource = effectiveTrigger)
 
-            if (checkResult.isFailure) {
-                val exception = checkResult.exceptionOrNull()
-                Log.e(TAG, "Attendance verification failed", exception)
+            val failureException: Throwable?
+            if (isAttendanceAlreadyConfirmed) {
+                Log.i(TAG, "Daily attendance settled ($todayDateString); running decoupled mentor review sync (trigger=$effectiveTrigger).")
+                val mentorResult = repository.syncPendingMentorReviews(triggerSource = effectiveTrigger)
+                failureException = mentorResult.exceptionOrNull()
+                val mentorData = mentorResult.getOrNull()
+                homeData = cachedHomeData
+                pendingMentorCount = mentorData?.pendingCount
+                approvedMentorCount = mentorData?.approvedCount ?: 0
+            } else {
+                val checkResult = repository.checkAttendance(forceRefresh = false, triggerSource = effectiveTrigger)
+                failureException = checkResult.exceptionOrNull()
+                val resultData = checkResult.getOrNull()
+                homeData = resultData?.data
+                pendingMentorCount = resultData?.pendingMentorReviewCount
+                approvedMentorCount = resultData?.approvedMentorReviewCount ?: 0
+            }
 
-                if (exception is RateLimitedException) {
-                    val backoffSec = exception.retryAfterSeconds.coerceAtLeast(60L)
+            if (failureException != null) {
+                Log.e(TAG, "Background verification failed", failureException)
+
+                if (failureException is RateLimitedException) {
+                    val backoffSec = failureException.retryAfterSeconds.coerceAtLeast(60L)
                     val resumeEpochMillis = System.currentTimeMillis() + (backoffSec * 1000L)
                     Log.w(TAG, "MagangHub API rate limited (HTTP 429). Rescheduling next alarm in $backoffSec seconds.")
                     AttendanceAlarmScheduler.scheduleNextAlarm(appContext, overrideTriggerMillis = resumeEpochMillis)
                     return Result.success()
                 }
 
-                if (exception is UnauthorizedSessionException && !AttendanceAlarmScheduler.isAuthAlertSentToday(appContext)) {
+                if (failureException is UnauthorizedSessionException && !AttendanceAlarmScheduler.isAuthAlertSentToday(appContext)) {
                     NotificationHelper.showSessionExpiredNotification(appContext)
                     AttendanceAlarmScheduler.setAuthAlertSent(appContext, true)
                 }
@@ -207,16 +230,12 @@ class AttendanceCheckWorker(
                 AttendanceAlarmScheduler.scheduleNextAlarm(appContext)
                 AttendanceWidgetHelper.updateWidget(appContext)
                 return if (runAttemptCount >= 3) {
-                    Log.w(TAG, "Attendance check failed after $runAttemptCount attempts. Abandoning worker retry.")
+                    Log.w(TAG, "Verification failed after $runAttemptCount attempts. Abandoning worker retry.")
                     Result.failure()
                 } else {
                     Result.retry()
                 }
             }
-
-            resultData = checkResult.getOrNull()
-            homeData = resultData?.data
-            pendingMentorCount = resultData?.pendingMentorReviewCount
         }
 
         // Mentor review reminder & approval verification
@@ -228,7 +247,7 @@ class AttendanceCheckWorker(
                     0
                 }
 
-            val approvedCount = resultData?.approvedMentorReviewCount ?: 0
+            val approvedCount = approvedMentorCount
             if (approvedCount > 0) {
                 Log.i(TAG, "Mentor approved $approvedCount logbook(s). Remaining: $pendingCount")
                 NotificationHelper.showMentorApprovalNotification(

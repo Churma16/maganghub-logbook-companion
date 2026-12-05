@@ -873,7 +873,7 @@ fun SettingsScreen(
                         minLabel = "1 jam",
                         maxLabel = "24 jam (1 hari)",
                         isDark = isDark,
-                        subtitle = "Jeda waktu antar notifikasi pengingat review mentor"
+                        subtitle = "Jeda waktu cek status & pengulangan notifikasi review mentor"
                     )
                 }
 
