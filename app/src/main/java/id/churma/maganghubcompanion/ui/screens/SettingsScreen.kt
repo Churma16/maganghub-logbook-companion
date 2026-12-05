@@ -1060,9 +1060,9 @@ fun SettingsScreen(
                     )
                 }
 
-                // Last checked timestamp: only shown in Awal / Idle / Error state matching Figma mockup
+                // Last checked timestamp: shown whenever a previous check exists and not actively checking
                 if (uiState.lastUpdateCheckTimestamp > 0 &&
-                    (uiState.updateCheckState is UpdateCheckState.Idle || uiState.updateCheckState is UpdateCheckState.Error)) {
+                    uiState.updateCheckState !is UpdateCheckState.Checking) {
                     val lastCheckedText = formatLastUpdateCheck(uiState.lastUpdateCheckTimestamp)
                     if (lastCheckedText.isNotBlank()) {
                         Text(

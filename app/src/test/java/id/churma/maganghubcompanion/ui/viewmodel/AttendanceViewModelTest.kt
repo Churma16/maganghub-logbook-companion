@@ -140,7 +140,9 @@ class AttendanceViewModelTest {
 
         override suspend fun checkForUpdates(): Result<UpdateCheckState> {
             checkForUpdatesCallCount++
-            cachedLastUpdateCheckTimestamp = 1732543200000L
+            if (checkForUpdatesResult.isSuccess) {
+                cachedLastUpdateCheckTimestamp = 1732543200000L
+            }
             return checkForUpdatesResult
         }
 
@@ -599,31 +601,33 @@ class AttendanceViewModelTest {
     @Test
     fun testCheckForUpdatesSilentSkipsWhenWithinCacheWindow() = runTest {
         val repo = FakeAttendanceRepository()
-        val now = 1732543200000L + 6L * 60L * 60L * 1000L // 6 hours after last check
-        repo.setLastUpdateCheckTimestamp(1732543200000L)
+        val now = System.currentTimeMillis()
+        repo.setLastUpdateCheckTimestamp(now - 6L * 60L * 60L * 1000L) // 6 hours ago
         val viewModel = AttendanceViewModel(repo)
         testDispatcher.scheduler.advanceUntilIdle()
-        val callsAfterInit = repo.checkForUpdatesCallCount
+
+        assertEquals(0, repo.checkForUpdatesCallCount)
 
         viewModel.checkForUpdates(silent = true, nowMs = now)
         testDispatcher.scheduler.advanceUntilIdle()
 
-        assertEquals(callsAfterInit, repo.checkForUpdatesCallCount)
+        assertEquals(0, repo.checkForUpdatesCallCount)
     }
 
     @Test
     fun testCheckForUpdatesSilentRunsWhenCacheExpired() = runTest {
         val repo = FakeAttendanceRepository()
-        val now = 1732543200000L + 12L * 60L * 60L * 1000L // Exactly 12 hours after last check
-        repo.setLastUpdateCheckTimestamp(1732543200000L)
+        val lastCheck = System.currentTimeMillis() - 6L * 60L * 60L * 1000L // Within cache during init
+        repo.setLastUpdateCheckTimestamp(lastCheck)
         val viewModel = AttendanceViewModel(repo)
         testDispatcher.scheduler.advanceUntilIdle()
-        val callsAfterInit = repo.checkForUpdatesCallCount
+        assertEquals(0, repo.checkForUpdatesCallCount)
 
-        viewModel.checkForUpdates(silent = true, nowMs = now)
+        // Advance simulated clock to exactly 12 hours after lastCheck
+        viewModel.checkForUpdates(silent = true, nowMs = lastCheck + 12L * 60L * 60L * 1000L)
         testDispatcher.scheduler.advanceUntilIdle()
 
-        assertEquals(callsAfterInit + 1, repo.checkForUpdatesCallCount)
+        assertEquals(1, repo.checkForUpdatesCallCount)
     }
 
     @Test
@@ -634,21 +638,22 @@ class AttendanceViewModelTest {
         testDispatcher.scheduler.advanceUntilIdle()
 
         assertEquals(UpdateCheckState.Idle, viewModel.uiState.value.updateCheckState)
+        assertEquals(0L, viewModel.uiState.value.lastUpdateCheckTimestamp)
     }
 
     @Test
     fun testCheckForUpdatesManualBypassesCacheWindow() = runTest {
         val repo = FakeAttendanceRepository()
-        val now = 1732543200000L + 1L * 60L * 60L * 1000L // 1 hour after last check
-        repo.setLastUpdateCheckTimestamp(1732543200000L)
+        val now = System.currentTimeMillis()
+        repo.setLastUpdateCheckTimestamp(now - 1L * 60L * 60L * 1000L) // 1 hour ago
         val viewModel = AttendanceViewModel(repo)
         testDispatcher.scheduler.advanceUntilIdle()
-        val callsAfterInit = repo.checkForUpdatesCallCount
+        assertEquals(0, repo.checkForUpdatesCallCount)
 
         viewModel.checkForUpdates(silent = false, nowMs = now)
         testDispatcher.scheduler.advanceUntilIdle()
 
-        assertEquals(callsAfterInit + 1, repo.checkForUpdatesCallCount)
+        assertEquals(1, repo.checkForUpdatesCallCount)
     }
 
     @Test
