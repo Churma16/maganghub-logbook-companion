@@ -1,5 +1,21 @@
 package id.churma.maganghubcompanion.data.repository
 
+import android.content.SharedPreferences
+import id.churma.maganghubcompanion.data.api.AttendanceItem
+import id.churma.maganghubcompanion.data.api.MagangHubApiClient
+import id.churma.maganghubcompanion.data.api.RateLimitedException
+import id.churma.maganghubcompanion.data.api.UnauthorizedSessionException
+import id.churma.maganghubcompanion.data.model.AttendanceHomeData
+import id.churma.maganghubcompanion.data.model.UserProfileData
+import id.churma.maganghubcompanion.data.storage.EncryptedPreferences
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.test.runTest
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -96,8 +112,9 @@ class AttendanceRepositorySecurityTest {
         // Coroutine cancellation must never be swallowed or retried
         assertFalse(AttendanceRepositoryImpl.isRecoverableWithFallback(kotlinx.coroutines.CancellationException("Job cancelled")))
 
-        // Expired auth cannot be recovered by changing query params
+        // Expired auth or rate limiting cannot be recovered by changing query params
         assertFalse(AttendanceRepositoryImpl.isRecoverableWithFallback(id.churma.maganghubcompanion.data.api.UnauthorizedSessionException("Session expired")))
+        assertFalse(AttendanceRepositoryImpl.isRecoverableWithFallback(RateLimitedException(60)))
 
         // Network connection / timeout failures cannot be recovered by changing query params
         assertFalse(AttendanceRepositoryImpl.isRecoverableWithFallback(java.net.SocketTimeoutException("Read timed out")))
@@ -109,5 +126,195 @@ class AttendanceRepositorySecurityTest {
         assertTrue(AttendanceRepositoryImpl.isRecoverableWithFallback(java.io.IOException("HTTP 422 Unprocessable Entity")))
         assertTrue(AttendanceRepositoryImpl.isRecoverableWithFallback(java.io.IOException("HTTP 500 Internal Server Error")))
         assertTrue(AttendanceRepositoryImpl.isRecoverableWithFallback(com.google.gson.JsonParseException("Malformed JSON")))
+    }
+
+    @Test
+    fun testSyncPendingMentorReviews_SuccessUpdatesCountAndTimestamp() = runTest {
+        val server = MockWebServer()
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"data":[{"date":"2026-12-01","approval_status":"SUBMITTED","status":"PRESENT"},{"date":"2026-12-02","approval_status":"APPROVED","status":"PRESENT"}]}""")
+        )
+        server.start()
+        try {
+            val prefs = createInMemoryEncryptedPrefs(token = "valid_token")
+            val repo = AttendanceRepositoryImpl(
+                apiClient = MagangHubApiClient(apiBaseUrl = server.url("/").toString().trimEnd('/')),
+                storage = prefs
+            )
+
+            val result = repo.syncPendingMentorReviews(triggerSource = "mentor_periodic")
+
+            assertTrue(result.isSuccess)
+            assertEquals(1, result.getOrNull()?.pendingCount)
+            assertEquals(1, prefs.getPendingMentorReviewCount())
+            assertTrue(prefs.getLastMentorCheckTimestamp() > 0L)
+            assertEquals(1, server.requestCount)
+            assertEquals("mentor.check", prefs.getActivityLogs().firstOrNull()?.eventCode)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun testSyncPendingMentorReviews_RateLimitedPropagatesFailureWithoutRetriesOrTimestampUpdate() = runTest {
+        val server = MockWebServer()
+        server.enqueue(MockResponse().setResponseCode(429).addHeader("Retry-After", "120"))
+        server.start()
+        try {
+            val prefs = createInMemoryEncryptedPrefs(token = "valid_token")
+            prefs.saveLastMentorCheckTimestamp(12345L)
+            val repo = AttendanceRepositoryImpl(
+                apiClient = MagangHubApiClient(apiBaseUrl = server.url("/").toString().trimEnd('/')),
+                storage = prefs
+            )
+
+            val result = repo.syncPendingMentorReviews(triggerSource = "mentor_periodic")
+
+            assertTrue(result.isFailure)
+            assertTrue(result.exceptionOrNull() is RateLimitedException)
+            assertEquals(12345L, prefs.getLastMentorCheckTimestamp())
+            // Must not retry across fallback tiers on HTTP 429
+            assertEquals(1, server.requestCount)
+            assertEquals("mentor.request", prefs.getActivityLogs().firstOrNull()?.eventCode)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun testSyncPendingMentorReviews_ServerErrorPropagatesFailureAndPreservesTimestamp() = runTest {
+        val server = MockWebServer()
+        repeat(4) {
+            server.enqueue(MockResponse().setResponseCode(500).setBody("""{"message":"Internal Server Error"}"""))
+        }
+        server.start()
+        try {
+            val prefs = createInMemoryEncryptedPrefs(token = "valid_token")
+            prefs.saveLastMentorCheckTimestamp(54321L)
+            val repo = AttendanceRepositoryImpl(
+                apiClient = MagangHubApiClient(apiBaseUrl = server.url("/").toString().trimEnd('/')),
+                storage = prefs
+            )
+
+            val result = repo.syncPendingMentorReviews(triggerSource = "periodic")
+
+            assertTrue(result.isFailure)
+            assertEquals(54321L, prefs.getLastMentorCheckTimestamp())
+            assertEquals("mentor.request", prefs.getActivityLogs().firstOrNull()?.eventCode)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun testConcurrentUnauthorized_RefreshesSsoOnlyOnce() = runTest {
+        val prefs = createInMemoryEncryptedPrefs(token = "expired_token").apply {
+            saveCredentials("3171012345670001", "secret")
+            saveUserProfile(
+                fullName = "Test User",
+                photoUrl = null,
+                participantId = "pid-1",
+                internshipStartDate = "2026-10-01",
+                internshipEndDate = "2027-02-01"
+            )
+        }
+        val loginCount = AtomicInteger(0)
+        val fakeApiClient = object : MagangHubApiClient() {
+            override suspend fun loginWithCredentials(username: String, password: String): String {
+                loginCount.incrementAndGet()
+                delay(50)
+                return "fresh_token"
+            }
+
+            override suspend fun fetchUserProfile(monevAccessToken: String): UserProfileData {
+                return UserProfileData(
+                    id = "pid-1",
+                    name = "Test User",
+                    photoUrl = null,
+                    internshipStartDate = "2026-10-01",
+                    internshipEndDate = "2027-02-01"
+                )
+            }
+
+            override suspend fun fetchTodayAttendanceStatus(monevAccessToken: String): AttendanceHomeData {
+                if (monevAccessToken == "expired_token") {
+                    delay(30)
+                    throw UnauthorizedSessionException("401")
+                }
+                return AttendanceHomeData(
+                    date = "2026-12-08",
+                    activeInternship = true,
+                    hasAttendance = true
+                )
+            }
+
+            override suspend fun fetchAttendances(
+                monevAccessToken: String,
+                participantId: String?,
+                startDate: String?,
+                endDate: String?,
+                limit: Int
+            ): List<AttendanceItem> {
+                if (monevAccessToken == "expired_token") {
+                    delay(30)
+                    throw UnauthorizedSessionException("401")
+                }
+                return emptyList()
+            }
+        }
+        val repo = AttendanceRepositoryImpl(apiClient = fakeApiClient, storage = prefs)
+
+        val (checkRes, mentorRes) = awaitAll(
+            async { repo.checkAttendance(forceRefresh = true, triggerSource = "widget") },
+            async { repo.syncPendingMentorReviews(triggerSource = "mentor_periodic") }
+        )
+
+        assertTrue(checkRes.isSuccess)
+        assertTrue(mentorRes.isSuccess)
+        assertEquals(1, loginCount.get())
+        val ssoRefreshLogs = prefs.getActivityLogs().filter { it.eventCode == "sso.refresh" }
+        assertEquals(1, ssoRefreshLogs.size)
+    }
+
+    private fun createInMemoryEncryptedPrefs(token: String): EncryptedPreferences {
+        val data = ConcurrentHashMap<String, Any?>()
+        val prefs = object : SharedPreferences {
+            override fun getAll(): MutableMap<String, *> = synchronized(data) { data.toMutableMap() }
+            override fun getString(key: String?, defValue: String?): String? = key?.let { data[it] as? String } ?: defValue
+            override fun getStringSet(key: String?, defValues: MutableSet<String>?): MutableSet<String>? = defValues
+            override fun getInt(key: String?, defValue: Int): Int = key?.let { data[it] as? Int } ?: defValue
+            override fun getLong(key: String?, defValue: Long): Long = key?.let { data[it] as? Long } ?: defValue
+            override fun getFloat(key: String?, defValue: Float): Float = key?.let { data[it] as? Float } ?: defValue
+            override fun getBoolean(key: String?, defValue: Boolean): Boolean = key?.let { data[it] as? Boolean } ?: defValue
+            override fun contains(key: String?): Boolean = key != null && data.containsKey(key)
+            override fun edit(): SharedPreferences.Editor = object : SharedPreferences.Editor {
+                private val temp = mutableMapOf<String, Any?>()
+                private val removed = mutableSetOf<String>()
+                private var clearAll = false
+                override fun putString(key: String, value: String?): SharedPreferences.Editor = apply { temp[key] = value }
+                override fun putStringSet(key: String, values: MutableSet<String>?): SharedPreferences.Editor = this
+                override fun putInt(key: String, value: Int): SharedPreferences.Editor = apply { temp[key] = value }
+                override fun putLong(key: String, value: Long): SharedPreferences.Editor = apply { temp[key] = value }
+                override fun putFloat(key: String, value: Float): SharedPreferences.Editor = apply { temp[key] = value }
+                override fun putBoolean(key: String, value: Boolean): SharedPreferences.Editor = apply { temp[key] = value }
+                override fun remove(key: String): SharedPreferences.Editor = apply { removed.add(key) }
+                override fun clear(): SharedPreferences.Editor = apply { clearAll = true }
+                override fun commit(): Boolean { apply(); return true }
+                override fun apply() {
+                    synchronized(data) {
+                        if (clearAll) data.clear()
+                        removed.forEach { data.remove(it) }
+                        temp.forEach { (k, v) -> if (v == null) data.remove(k) else data[k] = v }
+                    }
+                }
+            }
+            override fun registerOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) {}
+            override fun unregisterOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) {}
+        }
+        return EncryptedPreferences(prefsOverride = prefs).apply {
+            saveAccessToken(token)
+        }
     }
 }

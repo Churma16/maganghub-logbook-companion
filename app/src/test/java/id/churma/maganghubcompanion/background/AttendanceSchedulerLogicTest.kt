@@ -2,6 +2,7 @@ package id.churma.maganghubcompanion.background
 
 import id.churma.maganghubcompanion.data.model.AttendanceHomeData
 import id.churma.maganghubcompanion.data.model.ReminderSettings
+import id.churma.maganghubcompanion.data.repository.AttendanceRepositoryImpl
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -303,6 +304,120 @@ class AttendanceSchedulerLogicTest {
                 isAttendanceAlreadyConfirmed = false,
                 isMentorReminderEnabled = false,
                 isMentorCheckDue = false
+            )
+        )
+    }
+
+    @Test
+    fun testShouldSkipAttendanceCheck_SkipsOnHolidayAndInactiveTodayOnly() {
+        val today = "2026-12-06"
+        val yesterday = "2026-12-05"
+
+        // Holiday today -> skip attendance check (mentor sync runs separately if due)
+        assertTrue(
+            AttendanceCheckWorker.shouldSkipAttendanceCheck(
+                todayDateString = today,
+                cachedDate = today,
+                cachedHasAttendance = false,
+                cachedIsHolidayOrOff = true,
+                cachedActiveInternship = true
+            )
+        )
+
+        // Inactive internship today -> skip attendance check
+        assertTrue(
+            AttendanceCheckWorker.shouldSkipAttendanceCheck(
+                todayDateString = today,
+                cachedDate = today,
+                cachedHasAttendance = false,
+                cachedIsHolidayOrOff = false,
+                cachedActiveInternship = false
+            )
+        )
+
+        // Holiday yesterday -> do NOT skip today (new day rollover)
+        assertFalse(
+            AttendanceCheckWorker.shouldSkipAttendanceCheck(
+                todayDateString = today,
+                cachedDate = yesterday,
+                cachedHasAttendance = false,
+                cachedIsHolidayOrOff = true,
+                cachedActiveInternship = true
+            )
+        )
+    }
+
+    @Test
+    fun testMentorTtlMillis_FollowsUserIntervalWith60MinFloor() {
+        assertEquals(60L * 60_000L, AttendanceRepositoryImpl.mentorTtlMillis(ReminderSettings(mentorRepeatIntervalMinutes = 15)))
+        assertEquals(180L * 60_000L, AttendanceRepositoryImpl.mentorTtlMillis(ReminderSettings(mentorRepeatIntervalMinutes = 180)))
+        assertEquals(360L * 60_000L, AttendanceRepositoryImpl.mentorTtlMillis(ReminderSettings(mentorRepeatIntervalMinutes = 360)))
+
+        val lastCheck = 1_000_000L
+        val sixHoursMs = AttendanceRepositoryImpl.mentorTtlMillis(ReminderSettings(mentorRepeatIntervalMinutes = 360))
+        assertFalse(AttendanceRepositoryImpl.isMentorCheckDue(lastCheck + 4L * 3_600_000L, lastCheck, sixHoursMs))
+        assertTrue(AttendanceRepositoryImpl.isMentorCheckDue(lastCheck + 6L * 3_600_000L, lastCheck, sixHoursMs))
+    }
+
+    @Test
+    fun testShouldSkipDuplicateAutoCheck_DeduplicatesAutomaticTriggersWithinWindowOnly() {
+        val now = 1_700_000_000_000L
+        val window = AttendanceCheckWorker.AUTO_CHECK_DEDUP_WINDOW_MS
+
+        // Automatic triggers within dedup window -> skip
+        assertTrue(
+            AttendanceCheckWorker.shouldSkipDuplicateAutoCheck(
+                triggerSource = AttendanceCheckWorker.TRIGGER_PERIODIC,
+                currentTimeMillis = now,
+                lastCheckMillis = now - 5_000L
+            )
+        )
+        assertTrue(
+            AttendanceCheckWorker.shouldSkipDuplicateAutoCheck(
+                triggerSource = AttendanceCheckWorker.TRIGGER_ALARM,
+                currentTimeMillis = now,
+                lastCheckMillis = now - (window - 1L)
+            )
+        )
+        assertTrue(
+            AttendanceCheckWorker.shouldSkipDuplicateAutoCheck(
+                triggerSource = AttendanceCheckWorker.TRIGGER_ALWAYS_ON,
+                currentTimeMillis = now,
+                lastCheckMillis = now
+            )
+        )
+
+        // At or beyond dedup window -> do NOT skip
+        assertFalse(
+            AttendanceCheckWorker.shouldSkipDuplicateAutoCheck(
+                triggerSource = AttendanceCheckWorker.TRIGGER_PERIODIC,
+                currentTimeMillis = now,
+                lastCheckMillis = now - window
+            )
+        )
+
+        // Never checked before -> do NOT skip
+        assertFalse(
+            AttendanceCheckWorker.shouldSkipDuplicateAutoCheck(
+                triggerSource = AttendanceCheckWorker.TRIGGER_ALARM,
+                currentTimeMillis = now,
+                lastCheckMillis = 0L
+            )
+        )
+
+        // User-initiated triggers -> never skipped by auto dedup
+        assertFalse(
+            AttendanceCheckWorker.shouldSkipDuplicateAutoCheck(
+                triggerSource = AttendanceCheckWorker.TRIGGER_MANUAL,
+                currentTimeMillis = now,
+                lastCheckMillis = now - 1_000L
+            )
+        )
+        assertFalse(
+            AttendanceCheckWorker.shouldSkipDuplicateAutoCheck(
+                triggerSource = AttendanceCheckWorker.TRIGGER_NOTIFICATION,
+                currentTimeMillis = now,
+                lastCheckMillis = now - 1_000L
             )
         )
     }

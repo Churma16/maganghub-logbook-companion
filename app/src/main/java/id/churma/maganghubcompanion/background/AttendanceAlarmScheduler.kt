@@ -223,9 +223,10 @@ object AttendanceAlarmScheduler {
             null
         }
 
-        val hasAttendedToday = cachedHomeData != null &&
-            cachedHomeData.date == todayDateString &&
-            cachedHomeData.hasAttendance
+        val hasAttendedToday = AttendanceCheckWorker.shouldSkipAttendanceCheck(
+            todayDateString = todayDateString,
+            cachedHomeData = cachedHomeData
+        )
 
         val jitterMinutes = kotlin.random.Random.nextInt(-3, 4)
         val deviceSeed = try {

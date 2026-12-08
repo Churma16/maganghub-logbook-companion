@@ -6,6 +6,7 @@ import id.churma.maganghubcompanion.data.api.AttendanceItem
 import id.churma.maganghubcompanion.data.api.FeedbackApiClient
 import id.churma.maganghubcompanion.data.api.FeedbackApiClientImpl
 import id.churma.maganghubcompanion.data.api.MagangHubApiClient
+import id.churma.maganghubcompanion.data.api.RateLimitedException
 import id.churma.maganghubcompanion.data.api.UnauthorizedSessionException
 import id.churma.maganghubcompanion.data.api.UpdateApiClient
 import id.churma.maganghubcompanion.data.api.UpdateApiClientImpl
@@ -19,6 +20,7 @@ import id.churma.maganghubcompanion.data.model.AttendanceStatus
 import id.churma.maganghubcompanion.util.ActivityLogRecorder
 import id.churma.maganghubcompanion.data.model.FeedbackRequest
 import id.churma.maganghubcompanion.data.model.FeedbackResponse
+import id.churma.maganghubcompanion.data.model.MentorSyncResult
 import id.churma.maganghubcompanion.data.model.ReminderSettings
 import id.churma.maganghubcompanion.data.model.ThemeMode
 import id.churma.maganghubcompanion.data.model.UpdateCheckState
@@ -61,14 +63,20 @@ class AttendanceRepositoryImpl(
         const val MENTOR_CHECK_TTL_MILLIS = 3 * 60 * 60 * 1000L // 3 hours
 
         /**
+         * Resolves the mentor review check TTL from user settings (minimum 1 hour).
+         */
+        fun mentorTtlMillis(settings: ReminderSettings): Long =
+            settings.mentorRepeatIntervalMinutes.coerceAtLeast(60) * 60_000L
+
+        /**
          * Maps an internal trigger source identifier into a concise Indonesian label
          * shown in the local activity audit log subtitle.
          */
         fun formatTriggerLabel(triggerSource: String?): String? = when (triggerSource) {
-            "alarm" -> "Alarm terjadwal"
-            "periodic" -> "Cron berkala"
-            "mentor_periodic" -> "Cron cek logbook pending"
-            "always_on" -> "Always-On (15m)"
+            "alarm" -> "Alarm pengingat"
+            "periodic" -> "Cek berkala (30m)"
+            "mentor_periodic" -> "Jadwal cek mentor"
+            "always_on" -> "Widget tetap aktif (15m)"
             "notification" -> "Aksi notifikasi"
             "app_launch" -> "Buka aplikasi"
             "widget" -> "Widget"
@@ -110,11 +118,19 @@ class AttendanceRepositoryImpl(
         }
 
         fun isRecoverableWithFallback(e: Exception): Boolean {
-            if (e is CancellationException || e is UnauthorizedSessionException) return false
+            if (e is CancellationException || e is UnauthorizedSessionException || e is RateLimitedException) return false
             if (e is java.net.SocketTimeoutException || e is java.net.UnknownHostException || e is java.net.ConnectException) {
                 return false
             }
             return true
+        }
+
+        private fun sanitizeErrorMessage(sanitizedErr: String, defaultMessage: String): String = when (sanitizedErr) {
+            "timeout" -> "Waktu habis, silakan coba lagi"
+            "offline" -> "Tidak ada koneksi internet"
+            "http=429" -> "Terlalu banyak permintaan (429)"
+            "http=401" -> "Sesi kedaluwarsa (401)"
+            else -> defaultMessage
         }
 
         fun maskUsername(raw: String): String {
@@ -148,76 +164,84 @@ class AttendanceRepositoryImpl(
     override suspend fun login(username: String, password: String): Result<String> =
         withContext(ioDispatcher) {
             authMutex.withLock {
-                try {
-                    val token = apiClient.loginWithCredentials(username, password)
-                    storage.saveCredentials(username, password)
-                    storage.saveAccessToken(token)
-                    storage.resetLoginFailureCount()
-                    try {
-                        val profile = apiClient.fetchUserProfile(token)
-                        storage.saveUserProfile(
-                            fullName = profile.name,
-                            photoUrl = profile.photoUrl,
-                            participantId = profile.id.takeIf { it.isNotBlank() },
-                            internshipStartDate = profile.internshipStartDate?.takeIf { it.isNotBlank() },
-                            internshipEndDate = profile.internshipEndDate?.takeIf { it.isNotBlank() }
-                        )
-                    } catch (pe: Exception) {
-                        Log.w(TAG, "Best-effort profile fetch after login failed: ${pe.message}")
-                    }
-                    _sessionFlow.value = storage.getUserSession()
-                    Log.i(TAG, "Successfully authenticated user ${maskUsername(username)} with Kemnaker SSO")
-                    Result.success(token)
-                } catch (e: Exception) {
-                    if (e is id.churma.maganghubcompanion.data.api.KemnakerAuthException) {
-                        storage.incrementLoginFailureCount()
-                    }
-                    Log.e(TAG, "Login failed for user ${maskUsername(username)} (failure count: ${storage.getLoginFailureCount()})", e)
-                    Result.failure(e)
-                }
+                performLoginLocked(username, password)
             }
         }
 
-    override suspend fun checkAttendance(
-        forceRefresh: Boolean,
-        triggerSource: String?
-    ): Result<AttendanceCheckResult> =
-        withContext(ioDispatcher) {
+    private suspend fun performLoginLocked(username: String, password: String): Result<String> {
+        return try {
+            val token = apiClient.loginWithCredentials(username, password)
+            storage.saveCredentials(username, password)
+            storage.saveAccessToken(token)
+            storage.resetLoginFailureCount()
             try {
-                var currentToken = storage.getAccessToken()
+                val profile = apiClient.fetchUserProfile(token)
+                storage.saveUserProfile(
+                    fullName = profile.name,
+                    photoUrl = profile.photoUrl,
+                    participantId = profile.id.takeIf { it.isNotBlank() },
+                    internshipStartDate = profile.internshipStartDate?.takeIf { it.isNotBlank() },
+                    internshipEndDate = profile.internshipEndDate?.takeIf { it.isNotBlank() }
+                )
+            } catch (pe: Exception) {
+                Log.w(TAG, "Best-effort profile fetch after login failed: ${pe.message}")
+            }
+            _sessionFlow.value = storage.getUserSession()
+            Log.i(TAG, "Successfully authenticated user ${maskUsername(username)} with Kemnaker SSO")
+            Result.success(token)
+        } catch (e: Exception) {
+            if (e is id.churma.maganghubcompanion.data.api.KemnakerAuthException) {
+                storage.incrementLoginFailureCount()
+            }
+            Log.e(TAG, "Login failed for user ${maskUsername(username)} (failure count: ${storage.getLoginFailureCount()})", e)
+            Result.failure(e)
+        }
+    }
 
-                // If no token exists, attempt auto-login with stored credentials
-                if (currentToken.isNullOrBlank()) {
+    private suspend fun <T> executeWithValidToken(
+        sourceCode: String,
+        block: suspend (token: String) -> T
+    ): T {
+        var currentToken = storage.getAccessToken()
+
+        // If no token exists, attempt auto-login with stored credentials (double-checked under authMutex)
+        if (currentToken.isNullOrBlank()) {
+            currentToken = authMutex.withLock {
+                val latestToken = storage.getAccessToken()
+                if (!latestToken.isNullOrBlank()) {
+                    latestToken
+                } else {
                     val savedUsername = storage.getUsername()
                     val savedPassword = storage.getPassword()
                     if (savedUsername.isNullOrBlank() || savedPassword.isNullOrBlank()) {
-                        return@withContext Result.failure(
-                            UnauthorizedSessionException("Belum login. Masukkan kredensial Kemnaker terlebih dahulu.")
-                        )
+                        throw UnauthorizedSessionException("Belum login. Masukkan kredensial Kemnaker terlebih dahulu.")
                     }
 
                     if (storage.isLoginCircuitOpen()) {
                         Log.w(TAG, "SSO auto-login circuit breaker is open. Halting auto-login.")
-                        return@withContext Result.failure(
-                            UnauthorizedSessionException("Auto-login ditangguhkan sementara demi keamanan akun Kemnaker. Silakan login manual di aplikasi.")
-                        )
+                        throw UnauthorizedSessionException("Auto-login ditangguhkan sementara demi keamanan akun Kemnaker. Silakan login manual di aplikasi.")
                     }
 
                     Log.i(TAG, "No active token found; attempting auto-login with stored credentials")
-                    val loginResult = login(savedUsername, savedPassword)
+                    val loginResult = performLoginLocked(savedUsername, savedPassword)
                     if (loginResult.isFailure) {
-                        return@withContext Result.failure(
-                            loginResult.exceptionOrNull()
-                                ?: UnauthorizedSessionException("Auto-login failed")
-                        )
+                        throw (loginResult.exceptionOrNull() ?: UnauthorizedSessionException("Auto-login failed"))
                     }
-                    currentToken = storage.getAccessToken()
+                    storage.getAccessToken()
                 }
+            }
+        }
 
-                // Attempt to fetch attendance status with current token
-                val homeData = try {
-                    apiClient.fetchTodayAttendanceStatus(currentToken.orEmpty())
-                } catch (e: UnauthorizedSessionException) {
+        return try {
+            block(currentToken.orEmpty())
+        } catch (e: UnauthorizedSessionException) {
+            val failedToken = currentToken.orEmpty()
+            val refreshedToken = authMutex.withLock {
+                val latestToken = storage.getAccessToken()
+                if (!latestToken.isNullOrBlank() && latestToken != failedToken) {
+                    Log.i(TAG, "Token already refreshed by concurrent request; reusing updated token (source=$sourceCode).")
+                    latestToken
+                } else {
                     // Token expired: attempt automatic re-login if credentials exist
                     val savedUsername = storage.getUsername()
                     val savedPassword = storage.getPassword()
@@ -231,12 +255,11 @@ class AttendanceRepositoryImpl(
                     }
 
                     Log.w(TAG, "Access token expired (401). Attempting re-authentication with Kemnaker SSO...")
-                    val reloginResult = login(savedUsername, savedPassword)
+                    val reloginResult = performLoginLocked(savedUsername, savedPassword)
                     if (reloginResult.isFailure) {
                         throw reloginResult.exceptionOrNull() ?: e
                     }
 
-                    val sourceCode = triggerSource ?: if (forceRefresh) "manual" else "auto"
                     ActivityLogRecorder.record(
                         storage = storage,
                         category = ActivityLogCategory.STATUS_CHECK,
@@ -247,9 +270,104 @@ class AttendanceRepositoryImpl(
                         rawDetails = "source=$sourceCode result=ok"
                     )
 
-                    val refreshedToken = storage.getAccessToken().orEmpty()
-                    currentToken = refreshedToken
-                    apiClient.fetchTodayAttendanceStatus(refreshedToken)
+                    storage.getAccessToken().orEmpty()
+                }
+            }
+
+            block(refreshedToken)
+        }
+    }
+
+    private suspend fun fetchAndSavePendingMentorReviews(
+        validToken: String,
+        now: Long,
+        todayDate: String?,
+        participantId: String?,
+        startDate: String?,
+        endDate: String?,
+        throwOnError: Boolean = false
+    ): MentorSyncResult {
+        var pendingCount = storage.getPendingMentorReviewCount()
+        var approvedCount = 0
+        var debugMsg = storage.getLastMentorSyncDebug()
+
+        if (validToken.isBlank()) {
+            return MentorSyncResult(pendingCount, approvedCount, debugMsg)
+        }
+
+        val effectiveEndDate = resolveEffectiveEndDate(
+            todayDate = todayDate,
+            internshipEndDate = endDate
+        )
+        val tiers = listOf(
+            AttendanceFetchTier("full_500", participantId, startDate?.take(10), effectiveEndDate, 500),
+            AttendanceFetchTier("full_100", participantId, startDate?.take(10), effectiveEndDate, 100),
+            AttendanceFetchTier("pid_only", participantId, null, null, 100),
+            AttendanceFetchTier("bare", null, null, null, 100)
+        )
+        var attendances = emptyList<AttendanceItem>()
+        var fetchError: String? = null
+        var lastException: Exception? = null
+
+        for ((index, tier) in tiers.withIndex()) {
+            try {
+                attendances = apiClient.fetchAttendances(
+                    monevAccessToken = validToken,
+                    participantId = tier.participantId,
+                    startDate = tier.startDate,
+                    endDate = tier.endDate,
+                    limit = tier.limit
+                )
+                fetchError = null
+                lastException = null
+                break
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                if (e is UnauthorizedSessionException) throw e
+                if (e is RateLimitedException) throw e
+                fetchError = e.message ?: e.javaClass.simpleName
+                lastException = e
+                if (!isRecoverableWithFallback(e) || index == tiers.lastIndex) {
+                    Log.w(TAG, "fetchAttendances aborted on tier ${tier.name}: $fetchError")
+                    break
+                }
+                Log.w(TAG, "fetchAttendances tier ${tier.name} failed ($fetchError), attempting next tier...")
+            }
+        }
+
+        val pIdMask = if (!participantId.isNullOrBlank()) "${participantId.take(8)}.." else "null"
+        if (fetchError == null) {
+            val previousPending = storage.getPendingMentorReviewCount()
+            pendingCount = apiClient.calculatePendingMentorReviewCount(attendances)
+            if (previousPending > 0 && pendingCount < previousPending) {
+                approvedCount = previousPending - pendingCount
+                Log.i(TAG, "Detected mentor approval: previous=$previousPending, current=$pendingCount, approved=$approvedCount")
+            }
+            storage.savePendingMentorReviewCount(pendingCount)
+            storage.saveLastMentorCheckTimestamp(now)
+            debugMsg = "pId=$pIdMask, ${startDate?.take(10)}..$effectiveEndDate, fetched=${attendances.size}, pending=$pendingCount"
+            storage.saveLastMentorSyncDebug(debugMsg)
+            Log.i(TAG, "Refreshed pending mentor review count: $pendingCount ($debugMsg)")
+        } else {
+            debugMsg = "pId=$pIdMask, err=$fetchError"
+            storage.saveLastMentorSyncDebug(debugMsg)
+            if (throwOnError) {
+                throw (lastException ?: IllegalStateException(fetchError))
+            }
+        }
+
+        return MentorSyncResult(pendingCount, approvedCount, debugMsg)
+    }
+
+    override suspend fun checkAttendance(
+        forceRefresh: Boolean,
+        triggerSource: String?
+    ): Result<AttendanceCheckResult> =
+        withContext(ioDispatcher) {
+            val sourceLabel = triggerSource ?: if (forceRefresh) "manual" else "auto"
+            try {
+                val homeData = executeWithValidToken(sourceLabel) { token ->
+                    apiClient.fetchTodayAttendanceStatus(token)
                 }
 
                 val status = homeData.toAttendanceStatus()
@@ -283,77 +401,32 @@ class AttendanceRepositoryImpl(
                 }
 
                 // Best-effort fetch attendances to calculate and cache pending mentor review count.
-                // Throttled to at most once every 3 hours to conserve battery and API bandwidth,
+                // Throttled to user's mentorRepeatIntervalMinutes (min 1h) to conserve battery and API bandwidth,
                 // but respects forceRefresh = true for explicit manual user refreshes.
                 var pendingCount = storage.getPendingMentorReviewCount()
                 var approvedCount = 0
                 val lastMentorCheck = storage.getLastMentorCheckTimestamp()
+                val mentorTtl = mentorTtlMillis(storage.getReminderSettings())
                 val isDue = isMentorCheckDue(
                     currentTimeMillis = now,
                     lastCheckMillis = lastMentorCheck,
-                    ttlMillis = MENTOR_CHECK_TTL_MILLIS
+                    ttlMillis = mentorTtl
                 )
 
                 var debugMsg = storage.getLastMentorSyncDebug()
                 if (forceRefresh || isDue) {
                     try {
-                        val validToken = storage.getAccessToken().orEmpty()
-                        if (validToken.isNotBlank()) {
-                            val effectiveEndDate = resolveEffectiveEndDate(
-                                todayDate = homeData.date,
-                                internshipEndDate = endDate
-                            )
-                            val tiers = listOf(
-                                AttendanceFetchTier("full_500", participantId, startDate?.take(10), effectiveEndDate, 500),
-                                AttendanceFetchTier("full_100", participantId, startDate?.take(10), effectiveEndDate, 100),
-                                AttendanceFetchTier("pid_only", participantId, null, null, 100),
-                                AttendanceFetchTier("bare", null, null, null, 100)
-                            )
-                            var attendances = emptyList<AttendanceItem>()
-                            var fetchError: String? = null
-
-                            for ((index, tier) in tiers.withIndex()) {
-                                try {
-                                    attendances = apiClient.fetchAttendances(
-                                        monevAccessToken = validToken,
-                                        participantId = tier.participantId,
-                                        startDate = tier.startDate,
-                                        endDate = tier.endDate,
-                                        limit = tier.limit
-                                    )
-                                    fetchError = null
-                                    break
-                                } catch (e: Exception) {
-                                    if (e is CancellationException) throw e
-                                    if (e is UnauthorizedSessionException) throw e
-                                    fetchError = e.message ?: e.javaClass.simpleName
-                                    if (!isRecoverableWithFallback(e) || index == tiers.lastIndex) {
-                                        Log.w(TAG, "fetchAttendances aborted on tier ${tier.name}: $fetchError")
-                                        break
-                                    }
-                                    Log.w(TAG, "fetchAttendances tier ${tier.name} failed ($fetchError), attempting next tier...")
-                                }
-                            }
-
-                            if (fetchError == null) {
-                                val previousPending = storage.getPendingMentorReviewCount()
-                                pendingCount = apiClient.calculatePendingMentorReviewCount(attendances)
-                                if (previousPending > 0 && pendingCount < previousPending) {
-                                    approvedCount = previousPending - pendingCount
-                                    Log.i(TAG, "Detected mentor approval: previous=$previousPending, current=$pendingCount, approved=$approvedCount")
-                                }
-                                storage.savePendingMentorReviewCount(pendingCount)
-                                storage.saveLastMentorCheckTimestamp(now)
-                                val pIdMask = if (!participantId.isNullOrBlank()) "${participantId.take(8)}.." else "null"
-                                debugMsg = "pId=$pIdMask, ${startDate?.take(10)}..$effectiveEndDate, fetched=${attendances.size}, pending=$pendingCount"
-                                storage.saveLastMentorSyncDebug(debugMsg)
-                                Log.i(TAG, "Refreshed pending mentor review count: $pendingCount ($debugMsg)")
-                            } else {
-                                val pIdMask = if (!participantId.isNullOrBlank()) "${participantId.take(8)}.." else "null"
-                                debugMsg = "pId=$pIdMask, err=$fetchError"
-                                storage.saveLastMentorSyncDebug(debugMsg)
-                            }
-                        }
+                        val mentorSync = fetchAndSavePendingMentorReviews(
+                            validToken = storage.getAccessToken().orEmpty(),
+                            now = now,
+                            todayDate = homeData.date,
+                            participantId = participantId,
+                            startDate = startDate,
+                            endDate = endDate
+                        )
+                        pendingCount = mentorSync.pendingCount
+                        approvedCount = mentorSync.approvedCount
+                        debugMsg = mentorSync.debugMsg
                     } catch (ae: Exception) {
                         if (ae is CancellationException) throw ae
                         if (ae is UnauthorizedSessionException) throw ae
@@ -374,7 +447,6 @@ class AttendanceRepositoryImpl(
                     approvedMentorReviewCount = approvedCount,
                     mentorSyncDebug = debugMsg
                 )
-                val sourceLabel = triggerSource ?: if (forceRefresh) "manual" else "auto"
                 val triggerLabel = formatTriggerLabel(triggerSource)
                 val (statusText, rawResult) = when (status) {
                     AttendanceStatus.HADIR -> "Sudah lengkap" to "complete"
@@ -399,15 +471,8 @@ class AttendanceRepositoryImpl(
                 if (e is CancellationException) throw e
                 Log.e(TAG, "Attendance check failed", e)
                 val sanitizedErr = ActivityLogFormatter.sanitizeErrorDetail(e)
-                val sourceLabel = triggerSource ?: if (forceRefresh) "manual" else "auto"
                 val triggerLabel = formatTriggerLabel(triggerSource)
-                val errorBase = when (sanitizedErr) {
-                    "timeout" -> "Waktu habis, silakan coba lagi"
-                    "offline" -> "Tidak ada koneksi internet"
-                    "http=429" -> "Terlalu banyak permintaan (429)"
-                    "http=401" -> "Sesi kedaluwarsa (401)"
-                    else -> "Gagal mengambil data kehadiran"
-                }
+                val errorBase = sanitizeErrorMessage(sanitizedErr, "Gagal mengambil data kehadiran")
                 ActivityLogRecorder.record(
                     storage = storage,
                     category = ActivityLogCategory.ERROR,
@@ -435,6 +500,66 @@ class AttendanceRepositoryImpl(
                 Result.failure(e)
             }
         }
+
+    override suspend fun syncPendingMentorReviews(
+        triggerSource: String?
+    ): Result<MentorSyncResult> = withContext(ioDispatcher) {
+        val sourceLabel = triggerSource ?: "auto"
+        try {
+            val cachedHome = storage.getLastHomeData()
+            val mentorSync = executeWithValidToken(sourceLabel) { token ->
+                fetchAndSavePendingMentorReviews(
+                    validToken = token,
+                    now = System.currentTimeMillis(),
+                    todayDate = cachedHome?.date,
+                    participantId = storage.getParticipantId(),
+                    startDate = storage.getInternshipStartDate(),
+                    endDate = storage.getInternshipEndDate(),
+                    throwOnError = true
+                )
+            }
+            val now = System.currentTimeMillis()
+            _sessionFlow.value = storage.getUserSession()
+
+            val triggerLabel = formatTriggerLabel(triggerSource)
+            val summaryText = buildString {
+                append("${mentorSync.pendingCount} menunggu")
+                if (mentorSync.approvedCount > 0) {
+                    append(", ${mentorSync.approvedCount} disetujui")
+                }
+                if (triggerLabel != null) {
+                    append(" • $triggerLabel")
+                }
+            }
+            ActivityLogRecorder.record(
+                storage = storage,
+                category = ActivityLogCategory.STATUS_CHECK,
+                level = ActivityLogLevel.INFO,
+                title = "Cek logbook pending",
+                subtitle = summaryText,
+                eventCode = "mentor.check",
+                rawDetails = "source=$sourceLabel pending=${mentorSync.pendingCount} approved=${mentorSync.approvedCount}",
+                timestampMillis = now
+            )
+            Result.success(mentorSync)
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            Log.e(TAG, "Pending mentor review sync failed", e)
+            val sanitizedErr = ActivityLogFormatter.sanitizeErrorDetail(e)
+            val triggerLabel = formatTriggerLabel(triggerSource)
+            val errorBase = sanitizeErrorMessage(sanitizedErr, "Gagal memeriksa logbook pending")
+            ActivityLogRecorder.record(
+                storage = storage,
+                category = ActivityLogCategory.ERROR,
+                level = ActivityLogLevel.ERROR,
+                title = "Gagal cek logbook pending",
+                subtitle = if (triggerLabel != null) "$errorBase • $triggerLabel" else errorBase,
+                eventCode = "mentor.request",
+                rawDetails = "source=$sourceLabel err=$sanitizedErr"
+            )
+            Result.failure(e)
+        }
+    }
 
     override suspend fun logout() {
         withContext(ioDispatcher) {
