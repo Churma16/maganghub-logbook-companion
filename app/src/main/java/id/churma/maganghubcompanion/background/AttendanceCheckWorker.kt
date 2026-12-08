@@ -191,6 +191,7 @@ class AttendanceCheckWorker(
             )
         ) {
             Log.i(TAG, "Skipping duplicate automatic check (source=$rawTrigger, checked ${(System.currentTimeMillis() - lastCheckMillis) / 1000}s ago).")
+            AttendanceAlarmScheduler.scheduleNextAlarm(appContext)
             return@withLock Result.success()
         }
 

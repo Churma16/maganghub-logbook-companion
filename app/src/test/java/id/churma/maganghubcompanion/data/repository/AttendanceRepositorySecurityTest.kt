@@ -12,6 +12,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -244,9 +245,8 @@ class AttendanceRepositorySecurityTest {
                 }
                 return AttendanceHomeData(
                     date = "2026-12-08",
-                    hasAttendance = true,
-                    checkInTime = "08:00:00",
-                    checkOutTime = "17:00:00"
+                    activeInternship = true,
+                    hasAttendance = true
                 )
             }
 
@@ -279,16 +279,16 @@ class AttendanceRepositorySecurityTest {
     }
 
     private fun createInMemoryEncryptedPrefs(token: String): EncryptedPreferences {
-        val data = mutableMapOf<String, Any?>()
+        val data = ConcurrentHashMap<String, Any?>()
         val prefs = object : SharedPreferences {
-            override fun getAll(): MutableMap<String, *> = data
-            override fun getString(key: String?, defValue: String?): String? = data[key] as? String ?: defValue
+            override fun getAll(): MutableMap<String, *> = synchronized(data) { data.toMutableMap() }
+            override fun getString(key: String?, defValue: String?): String? = key?.let { data[it] as? String } ?: defValue
             override fun getStringSet(key: String?, defValues: MutableSet<String>?): MutableSet<String>? = defValues
-            override fun getInt(key: String?, defValue: Int): Int = data[key] as? Int ?: defValue
-            override fun getLong(key: String?, defValue: Long): Long = data[key] as? Long ?: defValue
-            override fun getFloat(key: String?, defValue: Float): Float = data[key] as? Float ?: defValue
-            override fun getBoolean(key: String?, defValue: Boolean): Boolean = data[key] as? Boolean ?: defValue
-            override fun contains(key: String?): Boolean = data.containsKey(key)
+            override fun getInt(key: String?, defValue: Int): Int = key?.let { data[it] as? Int } ?: defValue
+            override fun getLong(key: String?, defValue: Long): Long = key?.let { data[it] as? Long } ?: defValue
+            override fun getFloat(key: String?, defValue: Float): Float = key?.let { data[it] as? Float } ?: defValue
+            override fun getBoolean(key: String?, defValue: Boolean): Boolean = key?.let { data[it] as? Boolean } ?: defValue
+            override fun contains(key: String?): Boolean = key != null && data.containsKey(key)
             override fun edit(): SharedPreferences.Editor = object : SharedPreferences.Editor {
                 private val temp = mutableMapOf<String, Any?>()
                 private val removed = mutableSetOf<String>()
@@ -303,9 +303,11 @@ class AttendanceRepositorySecurityTest {
                 override fun clear(): SharedPreferences.Editor = apply { clearAll = true }
                 override fun commit(): Boolean { apply(); return true }
                 override fun apply() {
-                    if (clearAll) data.clear()
-                    removed.forEach { data.remove(it) }
-                    temp.forEach { (k, v) -> if (v == null) data.remove(k) else data[k] = v }
+                    synchronized(data) {
+                        if (clearAll) data.clear()
+                        removed.forEach { data.remove(it) }
+                        temp.forEach { (k, v) -> if (v == null) data.remove(k) else data[k] = v }
+                    }
                 }
             }
             override fun registerOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) {}
