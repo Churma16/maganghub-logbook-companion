@@ -14,6 +14,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import id.churma.maganghubcompanion.MagangHubApp
+import id.churma.maganghubcompanion.data.api.ForbiddenException
 import id.churma.maganghubcompanion.data.api.RateLimitedException
 import id.churma.maganghubcompanion.data.api.UnauthorizedSessionException
 import id.churma.maganghubcompanion.data.model.AttendanceCheckResult
@@ -251,11 +252,17 @@ class AttendanceCheckWorker(
             if (failureException != null) {
                 Log.e(TAG, "Background verification failed", failureException)
 
-                if (failureException is RateLimitedException) {
-                    val backoffSec = failureException.retryAfterSeconds.coerceAtLeast(60L)
-                    val resumeEpochMillis = System.currentTimeMillis() + (backoffSec * 1000L)
-                    Log.w(TAG, "MagangHub API rate limited (HTTP 429). Rescheduling next alarm in $backoffSec seconds.")
-                    AttendanceAlarmScheduler.scheduleNextAlarm(appContext, overrideTriggerMillis = resumeEpochMillis)
+                if (failureException is RateLimitedException || failureException is ForbiddenException) {
+                    val cooldownUntil = prefs?.getSsoCooldownUntil() ?: 0L
+                    val resumeEpochMillis = if (failureException is RateLimitedException) {
+                        maxOf(cooldownUntil, System.currentTimeMillis() + (failureException.retryAfterSeconds.coerceAtLeast(60L) * 1000L))
+                    } else {
+                        maxOf(cooldownUntil, System.currentTimeMillis() + 15 * 60_000L)
+                    }
+                    Log.w(TAG, "MagangHub/SSO blocked or rate limited (${failureException.javaClass.simpleName}). Cooldown until $resumeEpochMillis.")
+                    if (settings.isEnabled) {
+                        AttendanceAlarmScheduler.scheduleNextAlarm(appContext, overrideTriggerMillis = resumeEpochMillis)
+                    }
                     return@withLock Result.success()
                 }
 

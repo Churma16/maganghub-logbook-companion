@@ -2,6 +2,7 @@ package id.churma.maganghubcompanion.data.repository
 
 import android.content.SharedPreferences
 import id.churma.maganghubcompanion.data.api.AttendanceItem
+import id.churma.maganghubcompanion.data.api.ForbiddenException
 import id.churma.maganghubcompanion.data.api.MagangHubApiClient
 import id.churma.maganghubcompanion.data.api.RateLimitedException
 import id.churma.maganghubcompanion.data.api.UnauthorizedSessionException
@@ -276,6 +277,141 @@ class AttendanceRepositorySecurityTest {
         assertEquals(1, loginCount.get())
         val ssoRefreshLogs = prefs.getActivityLogs().filter { it.eventCode == "sso.refresh" }
         assertEquals(1, ssoRefreshLogs.size)
+    }
+
+    @Test
+    fun testSsoSlidingCooldown_EscalatesAndResets() {
+        val prefs = createInMemoryEncryptedPrefs(token = "t")
+        val t0 = 1_700_000_000_000L
+
+        assertFalse(prefs.isSsoInCooldown(t0))
+
+        // Failure 1: 15 min
+        assertEquals(t0 + 15 * 60_000L, prefs.recordSsoTransientBlock(nowMillis = t0))
+        assertTrue(prefs.isSsoInCooldown(t0 + 14 * 60_000L))
+        assertFalse(prefs.isSsoInCooldown(t0 + 15 * 60_000L))
+
+        // Failure 2: 30 min
+        assertEquals(t0 + 30 * 60_000L, prefs.recordSsoTransientBlock(nowMillis = t0))
+        // Failure 3: 60 min
+        assertEquals(t0 + 60 * 60_000L, prefs.recordSsoTransientBlock(nowMillis = t0))
+        // Failure 4+: 180 min cap
+        assertEquals(t0 + 180 * 60_000L, prefs.recordSsoTransientBlock(nowMillis = t0))
+        assertEquals(t0 + 180 * 60_000L, prefs.recordSsoTransientBlock(nowMillis = t0))
+
+        prefs.resetSsoCooldown()
+        assertEquals(0, prefs.getSsoConsecutiveFailures())
+        assertFalse(prefs.isSsoInCooldown(t0))
+    }
+
+    @Test
+    fun testSso403_TriggersCooldownForAutomaticChecksButAllowsManualRetry() = runTest {
+        val prefs = createInMemoryEncryptedPrefs(token = "expired_token").apply {
+            saveCredentials("3171012345670001", "secret")
+        }
+        val loginAttempts = AtomicInteger(0)
+        val fakeApiClient = object : MagangHubApiClient() {
+            override suspend fun loginWithCredentials(username: String, password: String): String {
+                val attempt = loginAttempts.incrementAndGet()
+                if (attempt == 1) {
+                    throw ForbiddenException("Step 2 failed with status 403: <!DOCTYPE html> <!--[if lt IE")
+                }
+                return "fresh_token"
+            }
+
+            override suspend fun fetchUserProfile(monevAccessToken: String): UserProfileData =
+                UserProfileData(id = "pid-1", name = "Test User")
+
+            override suspend fun fetchTodayAttendanceStatus(monevAccessToken: String): AttendanceHomeData {
+                if (monevAccessToken == "expired_token") {
+                    throw UnauthorizedSessionException("401")
+                }
+                return AttendanceHomeData(date = "2026-12-09", activeInternship = true, hasAttendance = true)
+            }
+
+            override suspend fun fetchAttendances(
+                monevAccessToken: String,
+                participantId: String?,
+                startDate: String?,
+                endDate: String?,
+                limit: Int
+            ): List<AttendanceItem> = emptyList()
+        }
+        val repo = AttendanceRepositoryImpl(apiClient = fakeApiClient, storage = prefs)
+
+        // 1. Automatic check hits 403 -> enters cooldown & logs sanitized http=403
+        val first = repo.checkAttendance(forceRefresh = false, triggerSource = "periodic")
+        assertTrue(first.isFailure)
+        assertTrue(first.exceptionOrNull() is ForbiddenException)
+        assertTrue(prefs.isSsoInCooldown())
+        assertEquals(1, loginAttempts.get())
+        val firstLog = prefs.getActivityLogs().firstOrNull()
+        assertTrue(firstLog?.rawDetails?.contains("err=http=403") == true)
+
+        // 2. Subsequent automatic check is skipped with RateLimitedException without hitting SSO
+        val second = repo.checkAttendance(forceRefresh = false, triggerSource = "alarm")
+        assertTrue(second.isFailure)
+        assertTrue(second.exceptionOrNull() is RateLimitedException)
+        assertEquals(1, loginAttempts.get())
+
+        // 3. Manual/widget check bypasses cooldown, succeeds, and resets cooldown
+        val manual = repo.checkAttendance(forceRefresh = true, triggerSource = "widget")
+        assertTrue(manual.isSuccess)
+        assertEquals(2, loginAttempts.get())
+        assertFalse(prefs.isSsoInCooldown())
+    }
+
+    @Test
+    fun testMockWebServer_Sso403SlidingCooldownSimulation() = runTest {
+        val server = MockWebServer()
+        // Wave 1 (periodic): home 401 -> SSO Step 1 403 Cloudflare HTML
+        server.enqueue(MockResponse().setResponseCode(401).setBody("""{"message":"Unauthorized"}"""))
+        server.enqueue(MockResponse().setResponseCode(403).setBody("<!DOCTYPE html> <!--[if lt IE 9]>Cloudflare Block<![endif]-->"))
+        // Wave 2 (alarm during cooldown): home 401 -> MUST NOT hit SSO Step 1
+        server.enqueue(MockResponse().setResponseCode(401).setBody("""{"message":"Unauthorized"}"""))
+        // Wave 3 (manual widget retry): home 401 -> SSO Step 1 403 -> escalates failure count to 2 (30m)
+        server.enqueue(MockResponse().setResponseCode(401).setBody("""{"message":"Unauthorized"}"""))
+        server.enqueue(MockResponse().setResponseCode(403).setBody("<!DOCTYPE html> <!--[if lt IE 9]>Cloudflare Block<![endif]-->"))
+        server.start()
+
+        try {
+            val prefs = createInMemoryEncryptedPrefs(token = "expired_token").apply {
+                saveCredentials("3171012345670001", "secret")
+            }
+            val repo = AttendanceRepositoryImpl(
+                apiClient = MagangHubApiClient(apiBaseUrl = server.url("/").toString().trimEnd('/')),
+                storage = prefs
+            )
+
+            // Wave 1: periodic hits 403 -> cooldown #1 (15m)
+            val wave1 = repo.checkAttendance(forceRefresh = false, triggerSource = "periodic")
+            assertTrue(wave1.isFailure)
+            assertTrue(wave1.exceptionOrNull() is ForbiddenException)
+            assertEquals(2, server.requestCount)
+            assertEquals(1, prefs.getSsoConsecutiveFailures())
+            assertTrue(prefs.isSsoInCooldown())
+            val log1 = prefs.getActivityLogs().firstOrNull()
+            assertTrue(log1?.rawDetails?.contains("err=http=403") == true)
+
+            // Wave 2: alarm during cooldown -> blocked locally before hitting SSO
+            val wave2 = repo.checkAttendance(forceRefresh = false, triggerSource = "alarm")
+            assertTrue(wave2.isFailure)
+            assertTrue(wave2.exceptionOrNull() is RateLimitedException)
+            assertEquals(3, server.requestCount) // only home 401, zero SSO requests
+            val log2 = prefs.getActivityLogs().firstOrNull()
+            assertTrue(log2?.rawDetails?.contains("err=http=429") == true)
+
+            // Wave 3: manual widget retry -> hits 403 -> escalates to failure #2 (30m)
+            val beforeWave3 = System.currentTimeMillis()
+            val wave3 = repo.checkAttendance(forceRefresh = true, triggerSource = "widget")
+            assertTrue(wave3.isFailure)
+            assertTrue(wave3.exceptionOrNull() is ForbiddenException)
+            assertEquals(5, server.requestCount)
+            assertEquals(2, prefs.getSsoConsecutiveFailures())
+            assertTrue(prefs.getSsoCooldownUntil() - beforeWave3 >= 29 * 60_000L)
+        } finally {
+            server.shutdown()
+        }
     }
 
     private fun createInMemoryEncryptedPrefs(token: String): EncryptedPreferences {
