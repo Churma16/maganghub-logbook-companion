@@ -306,16 +306,8 @@ open class MagangHubApiClient(
                 .build()
 
             val step1Response = sessionClient.newCall(step1Request).execute()
-            if (step1Response.code == 429) {
-                val retrySec = parseRetryAfter(step1Response.header("Retry-After"))
-                step1Response.close()
-                throw RateLimitedException(retrySec, "Step 1 rate limited (HTTP 429)")
-            }
+            guardSsoResponse(step1Response, "Step 1")
             val step1Body = step1Response.body?.string().orEmpty()
-            if (step1Response.code == 403) {
-                step1Response.close()
-                throw ForbiddenException("Step 1 blocked by WAF/Cloudflare (HTTP 403)")
-            }
             if (!step1Response.isSuccessful) {
                 step1Response.close()
                 throw IOException("Step 1 failed with status ${step1Response.code}: $step1Body")
@@ -338,16 +330,8 @@ open class MagangHubApiClient(
                 .build()
 
             val step2Response = sessionClient.newCall(step2Request).execute()
-            if (step2Response.code == 429) {
-                val retrySec = parseRetryAfter(step2Response.header("Retry-After"))
-                step2Response.close()
-                throw RateLimitedException(retrySec, "Step 2 rate limited (HTTP 429)")
-            }
+            guardSsoResponse(step2Response, "Step 2")
             val step2Body = step2Response.body?.string().orEmpty()
-            if (step2Response.code == 403) {
-                step2Response.close()
-                throw ForbiddenException("Step 2 blocked by WAF/Cloudflare (HTTP 403)")
-            }
             if (!step2Response.isSuccessful) {
                 step2Response.close()
                 throw IOException("Step 2 failed with status ${step2Response.code}: $step2Body")
@@ -389,11 +373,7 @@ open class MagangHubApiClient(
                 .build()
 
             val step3Response = step3Client.newCall(step3Request).execute()
-            if (step3Response.code == 429) {
-                val retrySec = parseRetryAfter(step3Response.header("Retry-After"))
-                step3Response.close()
-                throw RateLimitedException(retrySec, "Step 3 rate limited (HTTP 429)")
-            }
+            guardSsoResponse(step3Response, "Step 3")
             val step3Body = step3Response.body?.string().orEmpty()
 
             val redirectUriString = when (step3Response.code) {
@@ -466,14 +446,11 @@ open class MagangHubApiClient(
                 .build()
 
             val step4Response = sessionClient.newCall(step4Request).execute()
-            if (step4Response.code == 429) {
-                val retrySec = parseRetryAfter(step4Response.header("Retry-After"))
-                step4Response.close()
-                throw RateLimitedException(retrySec, "Step 4 rate limited (HTTP 429)")
-            }
+            guardSsoResponse(step4Response, "Step 4")
             val step4Body = step4Response.body?.string().orEmpty()
 
             if (!step4Response.isSuccessful) {
+                step4Response.close()
                 throw IOException("Step 4 callback failed with status ${step4Response.code}: $step4Body")
             }
 
@@ -482,6 +459,18 @@ open class MagangHubApiClient(
 
             newMonevAccessToken
         }
+
+    private fun guardSsoResponse(response: okhttp3.Response, stepName: String) {
+        if (response.code == 429) {
+            val retrySec = parseRetryAfter(response.header("Retry-After"))
+            response.close()
+            throw RateLimitedException(retrySec, "$stepName rate limited (HTTP 429)")
+        }
+        if (response.code == 403) {
+            response.close()
+            throw ForbiddenException("$stepName blocked by WAF/Cloudflare (HTTP 403)")
+        }
+    }
 
     fun extractCsrfTokenFromHtml(htmlContent: String): String? {
         val matcher1 = CSRF_PATTERN_1.matcher(htmlContent)
