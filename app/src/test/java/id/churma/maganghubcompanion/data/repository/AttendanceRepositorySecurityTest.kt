@@ -328,6 +328,14 @@ class AttendanceRepositorySecurityTest {
                 }
                 return AttendanceHomeData(date = "2026-12-09", activeInternship = true, hasAttendance = true)
             }
+
+            override suspend fun fetchAttendances(
+                monevAccessToken: String,
+                participantId: String?,
+                startDate: String?,
+                endDate: String?,
+                limit: Int
+            ): List<AttendanceItem> = emptyList()
         }
         val repo = AttendanceRepositoryImpl(apiClient = fakeApiClient, storage = prefs)
 
