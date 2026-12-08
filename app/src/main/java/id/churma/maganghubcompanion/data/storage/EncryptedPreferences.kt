@@ -52,6 +52,15 @@ class EncryptedPreferences(
         private const val KEY_ALWAYS_ON_SERVICE_ENABLED = "pref_always_on_service_enabled"
 
         private const val KEY_LOGIN_FAILURE_COUNT = "pref_login_failure_count"
+        private const val KEY_SSO_COOLDOWN_UNTIL = "pref_sso_cooldown_until"
+        private const val KEY_SSO_CONSECUTIVE_FAILURES = "pref_sso_consecutive_failures"
+
+        fun calculateSsoCooldownMillis(consecutiveFailures: Int): Long = when {
+            consecutiveFailures <= 1 -> 15 * 60_000L
+            consecutiveFailures == 2 -> 30 * 60_000L
+            consecutiveFailures == 3 -> 60 * 60_000L
+            else -> 180 * 60_000L
+        }
         private const val KEY_DEVICE_JITTER_SEED = "pref_device_jitter_seed_minutes"
         private const val KEY_FULL_NAME = "pref_user_full_name"
         private const val KEY_PHOTO_URL = "pref_user_photo_url"
@@ -171,6 +180,36 @@ class EncryptedPreferences(
     }
 
     fun isLoginCircuitOpen(): Boolean = getLoginFailureCount() >= 3
+
+    // Sliding Cooldown for SSO 403/429 blocks
+    fun getSsoCooldownUntil(): Long = prefs.getLong(KEY_SSO_COOLDOWN_UNTIL, 0L)
+
+    fun getSsoConsecutiveFailures(): Int = prefs.getInt(KEY_SSO_CONSECUTIVE_FAILURES, 0)
+
+    fun isSsoInCooldown(nowMillis: Long = System.currentTimeMillis()): Boolean =
+        nowMillis < getSsoCooldownUntil()
+
+    fun recordSsoTransientBlock(
+        nowMillis: Long = System.currentTimeMillis(),
+        retryAfterSeconds: Long? = null
+    ): Long {
+        val nextFailures = getSsoConsecutiveFailures() + 1
+        val retryAfterMs = (retryAfterSeconds ?: 0L).coerceAtLeast(0L) * 1000L
+        val backoffMs = maxOf(calculateSsoCooldownMillis(nextFailures), retryAfterMs)
+        val cooldownUntil = nowMillis + backoffMs
+        prefs.edit()
+            .putInt(KEY_SSO_CONSECUTIVE_FAILURES, nextFailures)
+            .putLong(KEY_SSO_COOLDOWN_UNTIL, cooldownUntil)
+            .apply()
+        return cooldownUntil
+    }
+
+    fun resetSsoCooldown() {
+        prefs.edit()
+            .putInt(KEY_SSO_CONSECUTIVE_FAILURES, 0)
+            .putLong(KEY_SSO_COOLDOWN_UNTIL, 0L)
+            .apply()
+    }
 
     // Device Jitter Seed (anti-thundering herd on daily 16:00 window)
     fun getDeviceJitterSeedMinutes(): Int {

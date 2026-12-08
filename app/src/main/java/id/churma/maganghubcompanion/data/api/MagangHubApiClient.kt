@@ -312,7 +312,12 @@ open class MagangHubApiClient(
                 throw RateLimitedException(retrySec, "Step 1 rate limited (HTTP 429)")
             }
             val step1Body = step1Response.body?.string().orEmpty()
+            if (step1Response.code == 403) {
+                step1Response.close()
+                throw ForbiddenException("Step 1 blocked by WAF/Cloudflare (HTTP 403)")
+            }
             if (!step1Response.isSuccessful) {
+                step1Response.close()
                 throw IOException("Step 1 failed with status ${step1Response.code}: $step1Body")
             }
 
@@ -339,7 +344,12 @@ open class MagangHubApiClient(
                 throw RateLimitedException(retrySec, "Step 2 rate limited (HTTP 429)")
             }
             val step2Body = step2Response.body?.string().orEmpty()
+            if (step2Response.code == 403) {
+                step2Response.close()
+                throw ForbiddenException("Step 2 blocked by WAF/Cloudflare (HTTP 403)")
+            }
             if (!step2Response.isSuccessful) {
+                step2Response.close()
                 throw IOException("Step 2 failed with status ${step2Response.code}: $step2Body")
             }
 

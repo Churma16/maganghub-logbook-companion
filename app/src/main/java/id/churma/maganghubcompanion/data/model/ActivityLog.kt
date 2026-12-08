@@ -123,6 +123,7 @@ object ActivityLogFormatter {
             raw.contains("timeout", ignoreCase = true) || error is java.net.SocketTimeoutException -> "timeout"
             raw.contains("Unable to resolve host", ignoreCase = true) || error is java.net.UnknownHostException -> "offline"
             raw.contains("429") -> "http=429"
+            error is id.churma.maganghubcompanion.data.api.ForbiddenException || raw.contains("403") -> "http=403"
             raw.contains("401") -> "http=401"
             raw.contains("500") || raw.contains("502") || raw.contains("503") -> "server_error"
             raw.isNotBlank() -> raw.replace("\n", " ").take(60)

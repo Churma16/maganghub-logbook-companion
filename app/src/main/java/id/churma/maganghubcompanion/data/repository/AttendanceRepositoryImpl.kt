@@ -5,6 +5,7 @@ import id.churma.maganghubcompanion.BuildConfig
 import id.churma.maganghubcompanion.data.api.AttendanceItem
 import id.churma.maganghubcompanion.data.api.FeedbackApiClient
 import id.churma.maganghubcompanion.data.api.FeedbackApiClientImpl
+import id.churma.maganghubcompanion.data.api.ForbiddenException
 import id.churma.maganghubcompanion.data.api.MagangHubApiClient
 import id.churma.maganghubcompanion.data.api.RateLimitedException
 import id.churma.maganghubcompanion.data.api.UnauthorizedSessionException
@@ -129,9 +130,13 @@ class AttendanceRepositoryImpl(
             "timeout" -> "Waktu habis, silakan coba lagi"
             "offline" -> "Tidak ada koneksi internet"
             "http=429" -> "Terlalu banyak permintaan (429)"
+            "http=403" -> "Akses ditahan sementara (403)"
             "http=401" -> "Sesi kedaluwarsa (401)"
             else -> defaultMessage
         }
+
+        private fun isUserInitiatedSource(sourceCode: String): Boolean =
+            sourceCode in setOf("manual", "widget", "app_launch", "notification", "login")
 
         fun maskUsername(raw: String): String {
             val trimmed = raw.trim()
@@ -174,6 +179,7 @@ class AttendanceRepositoryImpl(
             storage.saveCredentials(username, password)
             storage.saveAccessToken(token)
             storage.resetLoginFailureCount()
+            storage.resetSsoCooldown()
             try {
                 val profile = apiClient.fetchUserProfile(token)
                 storage.saveUserProfile(
@@ -192,9 +198,28 @@ class AttendanceRepositoryImpl(
         } catch (e: Exception) {
             if (e is id.churma.maganghubcompanion.data.api.KemnakerAuthException) {
                 storage.incrementLoginFailureCount()
+            } else if (e is ForbiddenException || e is RateLimitedException) {
+                val retrySec = (e as? RateLimitedException)?.retryAfterSeconds
+                val until = storage.recordSsoTransientBlock(retryAfterSeconds = retrySec)
+                Log.w(TAG, "SSO transient block (${e.javaClass.simpleName}); cooling down until $until")
             }
             Log.e(TAG, "Login failed for user ${maskUsername(username)} (failure count: ${storage.getLoginFailureCount()})", e)
             Result.failure(e)
+        }
+    }
+
+    private fun guardAutoLoginAllowedLocked(sourceCode: String) {
+        if (storage.isLoginCircuitOpen()) {
+            Log.w(TAG, "SSO auto-login circuit breaker is open. Halting auto-login.")
+            throw UnauthorizedSessionException("Auto-login ditangguhkan sementara demi keamanan akun Kemnaker. Silakan login manual di aplikasi.")
+        }
+        if (!isUserInitiatedSource(sourceCode) && storage.isSsoInCooldown()) {
+            val remainingSec = ((storage.getSsoCooldownUntil() - System.currentTimeMillis()) / 1000L).coerceAtLeast(60L)
+            Log.w(TAG, "SSO auto-login in cooldown ($remainingSec s remaining, source=$sourceCode).")
+            throw RateLimitedException(
+                retryAfterSeconds = remainingSec,
+                message = "Auto-login SSO sedang jeda ($remainingSec dtk) demi menghindari blokir."
+            )
         }
     }
 
@@ -217,10 +242,7 @@ class AttendanceRepositoryImpl(
                         throw UnauthorizedSessionException("Belum login. Masukkan kredensial Kemnaker terlebih dahulu.")
                     }
 
-                    if (storage.isLoginCircuitOpen()) {
-                        Log.w(TAG, "SSO auto-login circuit breaker is open. Halting auto-login.")
-                        throw UnauthorizedSessionException("Auto-login ditangguhkan sementara demi keamanan akun Kemnaker. Silakan login manual di aplikasi.")
-                    }
+                    guardAutoLoginAllowedLocked(sourceCode)
 
                     Log.i(TAG, "No active token found; attempting auto-login with stored credentials")
                     val loginResult = performLoginLocked(savedUsername, savedPassword)
@@ -249,10 +271,7 @@ class AttendanceRepositoryImpl(
                         throw e
                     }
 
-                    if (storage.isLoginCircuitOpen()) {
-                        Log.w(TAG, "SSO auto-login circuit breaker is open. Halting re-authentication.")
-                        throw UnauthorizedSessionException("Auto-login ditangguhkan sementara demi keamanan akun Kemnaker. Silakan login manual di aplikasi.")
-                    }
+                    guardAutoLoginAllowedLocked(sourceCode)
 
                     Log.w(TAG, "Access token expired (401). Attempting re-authentication with Kemnaker SSO...")
                     val reloginResult = performLoginLocked(savedUsername, savedPassword)
