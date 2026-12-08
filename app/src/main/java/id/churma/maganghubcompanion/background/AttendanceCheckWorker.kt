@@ -259,8 +259,10 @@ class AttendanceCheckWorker(
                     } else {
                         maxOf(cooldownUntil, System.currentTimeMillis() + 15 * 60_000L)
                     }
-                    Log.w(TAG, "MagangHub/SSO blocked or rate limited (${failureException.javaClass.simpleName}). Rescheduling next alarm for $resumeEpochMillis.")
-                    AttendanceAlarmScheduler.scheduleNextAlarm(appContext, overrideTriggerMillis = resumeEpochMillis)
+                    Log.w(TAG, "MagangHub/SSO blocked or rate limited (${failureException.javaClass.simpleName}). Cooldown until $resumeEpochMillis.")
+                    if (settings.isEnabled) {
+                        AttendanceAlarmScheduler.scheduleNextAlarm(appContext, overrideTriggerMillis = resumeEpochMillis)
+                    }
                     return@withLock Result.success()
                 }
 

@@ -409,6 +409,7 @@ open class MagangHubApiClient(
                     .build()
 
                 val nextLocation = step3Client.newCall(hopRequest).execute().use { hopResponse ->
+                    guardSsoResponse(hopResponse, "Step 3 hop $hopCount")
                     hopResponse.header("Location")?.let { ensureHttps(it) }
                 } ?: break
                 currentRedirectUrl = nextLocation
