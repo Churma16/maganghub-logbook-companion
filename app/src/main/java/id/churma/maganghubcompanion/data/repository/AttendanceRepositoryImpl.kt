@@ -164,35 +164,39 @@ class AttendanceRepositoryImpl(
     override suspend fun login(username: String, password: String): Result<String> =
         withContext(ioDispatcher) {
             authMutex.withLock {
-                try {
-                    val token = apiClient.loginWithCredentials(username, password)
-                    storage.saveCredentials(username, password)
-                    storage.saveAccessToken(token)
-                    storage.resetLoginFailureCount()
-                    try {
-                        val profile = apiClient.fetchUserProfile(token)
-                        storage.saveUserProfile(
-                            fullName = profile.name,
-                            photoUrl = profile.photoUrl,
-                            participantId = profile.id.takeIf { it.isNotBlank() },
-                            internshipStartDate = profile.internshipStartDate?.takeIf { it.isNotBlank() },
-                            internshipEndDate = profile.internshipEndDate?.takeIf { it.isNotBlank() }
-                        )
-                    } catch (pe: Exception) {
-                        Log.w(TAG, "Best-effort profile fetch after login failed: ${pe.message}")
-                    }
-                    _sessionFlow.value = storage.getUserSession()
-                    Log.i(TAG, "Successfully authenticated user ${maskUsername(username)} with Kemnaker SSO")
-                    Result.success(token)
-                } catch (e: Exception) {
-                    if (e is id.churma.maganghubcompanion.data.api.KemnakerAuthException) {
-                        storage.incrementLoginFailureCount()
-                    }
-                    Log.e(TAG, "Login failed for user ${maskUsername(username)} (failure count: ${storage.getLoginFailureCount()})", e)
-                    Result.failure(e)
-                }
+                performLoginLocked(username, password)
             }
         }
+
+    private suspend fun performLoginLocked(username: String, password: String): Result<String> {
+        return try {
+            val token = apiClient.loginWithCredentials(username, password)
+            storage.saveCredentials(username, password)
+            storage.saveAccessToken(token)
+            storage.resetLoginFailureCount()
+            try {
+                val profile = apiClient.fetchUserProfile(token)
+                storage.saveUserProfile(
+                    fullName = profile.name,
+                    photoUrl = profile.photoUrl,
+                    participantId = profile.id.takeIf { it.isNotBlank() },
+                    internshipStartDate = profile.internshipStartDate?.takeIf { it.isNotBlank() },
+                    internshipEndDate = profile.internshipEndDate?.takeIf { it.isNotBlank() }
+                )
+            } catch (pe: Exception) {
+                Log.w(TAG, "Best-effort profile fetch after login failed: ${pe.message}")
+            }
+            _sessionFlow.value = storage.getUserSession()
+            Log.i(TAG, "Successfully authenticated user ${maskUsername(username)} with Kemnaker SSO")
+            Result.success(token)
+        } catch (e: Exception) {
+            if (e is id.churma.maganghubcompanion.data.api.KemnakerAuthException) {
+                storage.incrementLoginFailureCount()
+            }
+            Log.e(TAG, "Login failed for user ${maskUsername(username)} (failure count: ${storage.getLoginFailureCount()})", e)
+            Result.failure(e)
+        }
+    }
 
     private suspend fun <T> executeWithValidToken(
         sourceCode: String,
@@ -200,59 +204,77 @@ class AttendanceRepositoryImpl(
     ): T {
         var currentToken = storage.getAccessToken()
 
-        // If no token exists, attempt auto-login with stored credentials
+        // If no token exists, attempt auto-login with stored credentials (double-checked under authMutex)
         if (currentToken.isNullOrBlank()) {
-            val savedUsername = storage.getUsername()
-            val savedPassword = storage.getPassword()
-            if (savedUsername.isNullOrBlank() || savedPassword.isNullOrBlank()) {
-                throw UnauthorizedSessionException("Belum login. Masukkan kredensial Kemnaker terlebih dahulu.")
-            }
+            currentToken = authMutex.withLock {
+                val latestToken = storage.getAccessToken()
+                if (!latestToken.isNullOrBlank()) {
+                    latestToken
+                } else {
+                    val savedUsername = storage.getUsername()
+                    val savedPassword = storage.getPassword()
+                    if (savedUsername.isNullOrBlank() || savedPassword.isNullOrBlank()) {
+                        throw UnauthorizedSessionException("Belum login. Masukkan kredensial Kemnaker terlebih dahulu.")
+                    }
 
-            if (storage.isLoginCircuitOpen()) {
-                Log.w(TAG, "SSO auto-login circuit breaker is open. Halting auto-login.")
-                throw UnauthorizedSessionException("Auto-login ditangguhkan sementara demi keamanan akun Kemnaker. Silakan login manual di aplikasi.")
-            }
+                    if (storage.isLoginCircuitOpen()) {
+                        Log.w(TAG, "SSO auto-login circuit breaker is open. Halting auto-login.")
+                        throw UnauthorizedSessionException("Auto-login ditangguhkan sementara demi keamanan akun Kemnaker. Silakan login manual di aplikasi.")
+                    }
 
-            Log.i(TAG, "No active token found; attempting auto-login with stored credentials")
-            val loginResult = login(savedUsername, savedPassword)
-            if (loginResult.isFailure) {
-                throw (loginResult.exceptionOrNull() ?: UnauthorizedSessionException("Auto-login failed"))
+                    Log.i(TAG, "No active token found; attempting auto-login with stored credentials")
+                    val loginResult = performLoginLocked(savedUsername, savedPassword)
+                    if (loginResult.isFailure) {
+                        throw (loginResult.exceptionOrNull() ?: UnauthorizedSessionException("Auto-login failed"))
+                    }
+                    storage.getAccessToken()
+                }
             }
-            currentToken = storage.getAccessToken()
         }
 
         return try {
             block(currentToken.orEmpty())
         } catch (e: UnauthorizedSessionException) {
-            // Token expired: attempt automatic re-login if credentials exist
-            val savedUsername = storage.getUsername()
-            val savedPassword = storage.getPassword()
-            if (savedUsername.isNullOrBlank() || savedPassword.isNullOrBlank()) {
-                throw e
+            val failedToken = currentToken.orEmpty()
+            val refreshedToken = authMutex.withLock {
+                val latestToken = storage.getAccessToken()
+                if (!latestToken.isNullOrBlank() && latestToken != failedToken) {
+                    Log.i(TAG, "Token already refreshed by concurrent request; reusing updated token (source=$sourceCode).")
+                    latestToken
+                } else {
+                    // Token expired: attempt automatic re-login if credentials exist
+                    val savedUsername = storage.getUsername()
+                    val savedPassword = storage.getPassword()
+                    if (savedUsername.isNullOrBlank() || savedPassword.isNullOrBlank()) {
+                        throw e
+                    }
+
+                    if (storage.isLoginCircuitOpen()) {
+                        Log.w(TAG, "SSO auto-login circuit breaker is open. Halting re-authentication.")
+                        throw UnauthorizedSessionException("Auto-login ditangguhkan sementara demi keamanan akun Kemnaker. Silakan login manual di aplikasi.")
+                    }
+
+                    Log.w(TAG, "Access token expired (401). Attempting re-authentication with Kemnaker SSO...")
+                    val reloginResult = performLoginLocked(savedUsername, savedPassword)
+                    if (reloginResult.isFailure) {
+                        throw reloginResult.exceptionOrNull() ?: e
+                    }
+
+                    ActivityLogRecorder.record(
+                        storage = storage,
+                        category = ActivityLogCategory.STATUS_CHECK,
+                        level = ActivityLogLevel.INFO,
+                        title = "Sesi SSO diperbarui",
+                        subtitle = "Login ulang otomatis berhasil",
+                        eventCode = "sso.refresh",
+                        rawDetails = "source=$sourceCode result=ok"
+                    )
+
+                    storage.getAccessToken().orEmpty()
+                }
             }
 
-            if (storage.isLoginCircuitOpen()) {
-                Log.w(TAG, "SSO auto-login circuit breaker is open. Halting re-authentication.")
-                throw UnauthorizedSessionException("Auto-login ditangguhkan sementara demi keamanan akun Kemnaker. Silakan login manual di aplikasi.")
-            }
-
-            Log.w(TAG, "Access token expired (401). Attempting re-authentication with Kemnaker SSO...")
-            val reloginResult = login(savedUsername, savedPassword)
-            if (reloginResult.isFailure) {
-                throw reloginResult.exceptionOrNull() ?: e
-            }
-
-            ActivityLogRecorder.record(
-                storage = storage,
-                category = ActivityLogCategory.STATUS_CHECK,
-                level = ActivityLogLevel.INFO,
-                title = "Sesi SSO diperbarui",
-                subtitle = "Login ulang otomatis berhasil",
-                eventCode = "sso.refresh",
-                rawDetails = "source=$sourceCode result=ok"
-            )
-
-            block(storage.getAccessToken().orEmpty())
+            block(refreshedToken)
         }
     }
 
@@ -484,12 +506,11 @@ class AttendanceRepositoryImpl(
     ): Result<MentorSyncResult> = withContext(ioDispatcher) {
         val sourceLabel = triggerSource ?: "auto"
         try {
-            val now = System.currentTimeMillis()
             val cachedHome = storage.getLastHomeData()
             val mentorSync = executeWithValidToken(sourceLabel) { token ->
                 fetchAndSavePendingMentorReviews(
                     validToken = token,
-                    now = now,
+                    now = System.currentTimeMillis(),
                     todayDate = cachedHome?.date,
                     participantId = storage.getParticipantId(),
                     startDate = storage.getInternshipStartDate(),
@@ -497,6 +518,7 @@ class AttendanceRepositoryImpl(
                     throwOnError = true
                 )
             }
+            val now = System.currentTimeMillis()
             _sessionFlow.value = storage.getUserSession()
 
             val triggerLabel = formatTriggerLabel(triggerSource)

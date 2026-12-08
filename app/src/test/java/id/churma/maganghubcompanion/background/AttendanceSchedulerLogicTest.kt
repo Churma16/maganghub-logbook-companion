@@ -358,4 +358,67 @@ class AttendanceSchedulerLogicTest {
         assertFalse(AttendanceRepositoryImpl.isMentorCheckDue(lastCheck + 4L * 3_600_000L, lastCheck, sixHoursMs))
         assertTrue(AttendanceRepositoryImpl.isMentorCheckDue(lastCheck + 6L * 3_600_000L, lastCheck, sixHoursMs))
     }
+
+    @Test
+    fun testShouldSkipDuplicateAutoCheck_DeduplicatesAutomaticTriggersWithinWindowOnly() {
+        val now = 1_700_000_000_000L
+        val window = AttendanceCheckWorker.AUTO_CHECK_DEDUP_WINDOW_MS
+
+        // Automatic triggers within dedup window -> skip
+        assertTrue(
+            AttendanceCheckWorker.shouldSkipDuplicateAutoCheck(
+                triggerSource = AttendanceCheckWorker.TRIGGER_PERIODIC,
+                currentTimeMillis = now,
+                lastCheckMillis = now - 5_000L
+            )
+        )
+        assertTrue(
+            AttendanceCheckWorker.shouldSkipDuplicateAutoCheck(
+                triggerSource = AttendanceCheckWorker.TRIGGER_ALARM,
+                currentTimeMillis = now,
+                lastCheckMillis = now - (window - 1L)
+            )
+        )
+        assertTrue(
+            AttendanceCheckWorker.shouldSkipDuplicateAutoCheck(
+                triggerSource = AttendanceCheckWorker.TRIGGER_ALWAYS_ON,
+                currentTimeMillis = now,
+                lastCheckMillis = now
+            )
+        )
+
+        // At or beyond dedup window -> do NOT skip
+        assertFalse(
+            AttendanceCheckWorker.shouldSkipDuplicateAutoCheck(
+                triggerSource = AttendanceCheckWorker.TRIGGER_PERIODIC,
+                currentTimeMillis = now,
+                lastCheckMillis = now - window
+            )
+        )
+
+        // Never checked before -> do NOT skip
+        assertFalse(
+            AttendanceCheckWorker.shouldSkipDuplicateAutoCheck(
+                triggerSource = AttendanceCheckWorker.TRIGGER_ALARM,
+                currentTimeMillis = now,
+                lastCheckMillis = 0L
+            )
+        )
+
+        // User-initiated triggers -> never skipped by auto dedup
+        assertFalse(
+            AttendanceCheckWorker.shouldSkipDuplicateAutoCheck(
+                triggerSource = AttendanceCheckWorker.TRIGGER_MANUAL,
+                currentTimeMillis = now,
+                lastCheckMillis = now - 1_000L
+            )
+        )
+        assertFalse(
+            AttendanceCheckWorker.shouldSkipDuplicateAutoCheck(
+                triggerSource = AttendanceCheckWorker.TRIGGER_NOTIFICATION,
+                currentTimeMillis = now,
+                lastCheckMillis = now - 1_000L
+            )
+        )
+    }
 }

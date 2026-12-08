@@ -28,7 +28,7 @@ import java.util.regex.Pattern
  * Handles communication with the MagangHub Monev API and the 4-step Kemnaker SSO OAuth2 flow.
  * Direct Kotlin port of internal/maganghub/client.go.
  */
-class MagangHubApiClient(
+open class MagangHubApiClient(
     val apiBaseUrl: String = DEFAULT_BASE_URL,
     private val userAgentString: String = DEFAULT_USER_AGENT
 ) {
@@ -131,7 +131,7 @@ class MagangHubApiClient(
     /**
      * Calls GET /api/v1/users/me/home to retrieve today's attendance status.
      */
-    suspend fun fetchTodayAttendanceStatus(monevAccessToken: String): AttendanceHomeData =
+    open suspend fun fetchTodayAttendanceStatus(monevAccessToken: String): AttendanceHomeData =
         withContext(Dispatchers.IO) {
             val cleanToken = cleanBearerToken(monevAccessToken)
             if (cleanToken.isEmpty()) {
@@ -179,7 +179,7 @@ class MagangHubApiClient(
     /**
      * Calls GET /api/v1/users/me to retrieve authenticated user profile details (name, photo_url, etc).
      */
-    suspend fun fetchUserProfile(monevAccessToken: String): UserProfileData =
+    open suspend fun fetchUserProfile(monevAccessToken: String): UserProfileData =
         withContext(Dispatchers.IO) {
             val cleanToken = cleanBearerToken(monevAccessToken)
             if (cleanToken.isEmpty()) {
@@ -283,7 +283,7 @@ class MagangHubApiClient(
      * Step 3: POST /auth/login -> submits username & password with CSRF token, receives redirect_uri with auth code.
      * Step 4: GET /auth/login/callback?code=...&state=... -> exchanges code for new monev access token.
      */
-    suspend fun loginWithCredentials(username: String, password: String): String =
+    open suspend fun loginWithCredentials(username: String, password: String): String =
         withContext(Dispatchers.IO) {
             val trimmedUsername = username.trim()
             val trimmedPassword = password.trim()
@@ -627,7 +627,7 @@ class MagangHubApiClient(
     /**
      * Calls GET /api/v1/attendances to retrieve attendance history logs for mentor review checking.
      */
-    suspend fun fetchAttendances(
+    open suspend fun fetchAttendances(
         monevAccessToken: String,
         participantId: String? = null,
         startDate: String? = null,

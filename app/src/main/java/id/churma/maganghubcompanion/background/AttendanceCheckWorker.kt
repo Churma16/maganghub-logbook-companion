@@ -22,6 +22,8 @@ import id.churma.maganghubcompanion.data.model.AttendanceStatus
 import id.churma.maganghubcompanion.data.model.ReminderSettings
 import id.churma.maganghubcompanion.data.repository.AttendanceRepositoryImpl
 import id.churma.maganghubcompanion.widget.AttendanceWidgetHelper
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.concurrent.TimeUnit
@@ -47,6 +49,29 @@ class AttendanceCheckWorker(
         const val TRIGGER_ALWAYS_ON = "always_on"
         const val TRIGGER_NOTIFICATION = "notification"
         const val TRIGGER_MANUAL = "manual"
+        const val AUTO_CHECK_DEDUP_WINDOW_MS = 2 * 60 * 1000L
+
+        private val workerMutex = Mutex()
+
+        fun isAutomaticTrigger(triggerSource: String): Boolean = when (triggerSource) {
+            TRIGGER_PERIODIC,
+            TRIGGER_MENTOR_PERIODIC,
+            TRIGGER_ALARM,
+            TRIGGER_ALWAYS_ON -> true
+            else -> false
+        }
+
+        fun shouldSkipDuplicateAutoCheck(
+            triggerSource: String,
+            currentTimeMillis: Long,
+            lastCheckMillis: Long,
+            dedupWindowMillis: Long = AUTO_CHECK_DEDUP_WINDOW_MS
+        ): Boolean {
+            if (!isAutomaticTrigger(triggerSource)) return false
+            if (lastCheckMillis <= 0L) return false
+            val elapsed = currentTimeMillis - lastCheckMillis
+            return elapsed in 0L until dedupWindowMillis
+        }
 
         /**
          * Enqueues a periodic background check (every 15-30 minutes) as a durable safety net.
@@ -134,7 +159,7 @@ class AttendanceCheckWorker(
         }
     }
 
-    override suspend fun doWork(): Result {
+    override suspend fun doWork(): Result = workerMutex.withLock {
         Log.i(TAG, "Starting background attendance verification cycle...")
 
         val nowWib = ZonedDateTime.now(AttendanceAlarmScheduler.ZONE_WIB)
@@ -143,28 +168,33 @@ class AttendanceCheckWorker(
 
         AttendanceAlarmScheduler.checkAndResetDailyRollover(appContext, todayDateString)
 
-        val settings = try {
-            MagangHubApp.instance.encryptedPreferences.getReminderSettings()
-        } catch (e: Exception) {
-            ReminderSettings()
-        }
-
-        val cachedHomeData = try {
-            MagangHubApp.instance.encryptedPreferences.getLastHomeData()
+        val prefs = try {
+            MagangHubApp.instance.encryptedPreferences
         } catch (_: Exception) {
             null
         }
+        val settings = prefs?.getReminderSettings() ?: ReminderSettings()
+        val cachedHomeData = prefs?.getLastHomeData()
+        val lastCheckMillis = prefs?.getLastCheckTimestamp() ?: 0L
+        val rawTrigger = inputData.getString(KEY_TRIGGER_SOURCE) ?: TRIGGER_PERIODIC
 
         val isAttendanceAlreadyConfirmed = shouldSkipAttendanceCheck(
             todayDateString = todayDateString,
             cachedHomeData = cachedHomeData
         )
 
-        val lastMentorCheck = try {
-            MagangHubApp.instance.encryptedPreferences.getLastMentorCheckTimestamp()
-        } catch (_: Exception) {
-            0L
+        if (!isAttendanceAlreadyConfirmed &&
+            shouldSkipDuplicateAutoCheck(
+                triggerSource = rawTrigger,
+                currentTimeMillis = System.currentTimeMillis(),
+                lastCheckMillis = lastCheckMillis
+            )
+        ) {
+            Log.i(TAG, "Skipping duplicate automatic check (source=$rawTrigger, checked ${(System.currentTimeMillis() - lastCheckMillis) / 1000}s ago).")
+            return@withLock Result.success()
         }
+
+        val lastMentorCheck = prefs?.getLastMentorCheckTimestamp() ?: 0L
         val mentorTtlMillis = AttendanceRepositoryImpl.mentorTtlMillis(settings)
         val isMentorDue = AttendanceRepositoryImpl.isMentorCheckDue(
             currentTimeMillis = System.currentTimeMillis(),
@@ -190,10 +220,9 @@ class AttendanceCheckWorker(
                 MagangHubApp.instance.attendanceRepository
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to obtain AttendanceRepository instance", e)
-                return Result.retry()
+                return@withLock Result.retry()
             }
 
-            val rawTrigger = inputData.getString(KEY_TRIGGER_SOURCE) ?: TRIGGER_PERIODIC
             val effectiveTrigger = if (isAttendanceAlreadyConfirmed && isMentorDue && rawTrigger == TRIGGER_PERIODIC) {
                 TRIGGER_MENTOR_PERIODIC
             } else {
@@ -226,7 +255,7 @@ class AttendanceCheckWorker(
                     val resumeEpochMillis = System.currentTimeMillis() + (backoffSec * 1000L)
                     Log.w(TAG, "MagangHub API rate limited (HTTP 429). Rescheduling next alarm in $backoffSec seconds.")
                     AttendanceAlarmScheduler.scheduleNextAlarm(appContext, overrideTriggerMillis = resumeEpochMillis)
-                    return Result.success()
+                    return@withLock Result.success()
                 }
 
                 if (failureException is UnauthorizedSessionException && !AttendanceAlarmScheduler.isAuthAlertSentToday(appContext)) {
@@ -237,7 +266,7 @@ class AttendanceCheckWorker(
                 // Reschedule next alarm attempt
                 AttendanceAlarmScheduler.scheduleNextAlarm(appContext)
                 AttendanceWidgetHelper.updateWidget(appContext)
-                return if (runAttemptCount >= 3) {
+                return@withLock if (runAttemptCount >= 3) {
                     Log.w(TAG, "Verification failed after $runAttemptCount attempts. Abandoning worker retry.")
                     Result.failure()
                 } else {
@@ -300,7 +329,7 @@ class AttendanceCheckWorker(
 
         if (homeData == null) {
             AttendanceAlarmScheduler.scheduleNextAlarm(appContext)
-            return Result.success()
+            return@withLock Result.success()
         }
 
         Log.i(TAG, "Attendance check succeeded. Date: ${homeData.date}, HasAttendance: ${homeData.hasAttendance}")
@@ -314,7 +343,7 @@ class AttendanceCheckWorker(
                 NotificationHelper.cancelReminder(appContext)
             }
             AttendanceAlarmScheduler.scheduleNextAlarm(appContext)
-            return Result.success()
+            return@withLock Result.success()
         }
 
         // Attendance NOT completed
@@ -322,14 +351,14 @@ class AttendanceCheckWorker(
             Log.i(TAG, "Today is holiday or scheduled off-day. Skipping reminder.")
             NotificationHelper.cancelReminder(appContext)
             AttendanceAlarmScheduler.scheduleNextAlarm(appContext)
-            return Result.success()
+            return@withLock Result.success()
         }
 
         if (!homeData.activeInternship) {
             Log.i(TAG, "Internship inactive. Skipping reminder.")
             NotificationHelper.cancelReminder(appContext)
             AttendanceAlarmScheduler.scheduleNextAlarm(appContext)
-            return Result.success()
+            return@withLock Result.success()
         }
 
         // Active workday & not attended yet: check if current hour is within spam reminder window
@@ -338,7 +367,7 @@ class AttendanceCheckWorker(
         if (!isWithinWindow) {
             Log.i(TAG, "Current hour ($currentHour WIB) outside reminder window [${settings.startHour}-${settings.endHour}) or reminder disabled.")
             AttendanceAlarmScheduler.scheduleNextAlarm(appContext)
-            return Result.success()
+            return@withLock Result.success()
         }
 
         val reminderCount = AttendanceAlarmScheduler.incrementDailyReminderCount(appContext)
@@ -353,6 +382,6 @@ class AttendanceCheckWorker(
 
         // Reschedule next exact alarm
         AttendanceAlarmScheduler.scheduleNextAlarm(appContext)
-        return Result.success()
+        Result.success()
     }
 }

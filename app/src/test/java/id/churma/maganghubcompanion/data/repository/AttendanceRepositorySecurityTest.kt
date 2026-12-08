@@ -1,10 +1,18 @@
 package id.churma.maganghubcompanion.data.repository
 
 import android.content.SharedPreferences
+import id.churma.maganghubcompanion.data.api.AttendanceItem
 import id.churma.maganghubcompanion.data.api.MagangHubApiClient
 import id.churma.maganghubcompanion.data.api.RateLimitedException
+import id.churma.maganghubcompanion.data.api.UnauthorizedSessionException
+import id.churma.maganghubcompanion.data.model.AttendanceHomeData
+import id.churma.maganghubcompanion.data.model.UserProfileData
 import id.churma.maganghubcompanion.data.storage.EncryptedPreferences
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
+import java.util.concurrent.atomic.AtomicInteger
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.Assert.assertEquals
@@ -197,6 +205,77 @@ class AttendanceRepositorySecurityTest {
         } finally {
             server.shutdown()
         }
+    }
+
+    @Test
+    fun testConcurrentUnauthorized_RefreshesSsoOnlyOnce() = runTest {
+        val prefs = createInMemoryEncryptedPrefs(token = "expired_token").apply {
+            saveCredentials("3171012345670001", "secret")
+            saveUserProfile(
+                fullName = "Test User",
+                photoUrl = null,
+                participantId = "pid-1",
+                internshipStartDate = "2026-10-01",
+                internshipEndDate = "2027-02-01"
+            )
+        }
+        val loginCount = AtomicInteger(0)
+        val fakeApiClient = object : MagangHubApiClient() {
+            override suspend fun loginWithCredentials(username: String, password: String): String {
+                loginCount.incrementAndGet()
+                delay(50)
+                return "fresh_token"
+            }
+
+            override suspend fun fetchUserProfile(monevAccessToken: String): UserProfileData {
+                return UserProfileData(
+                    id = "pid-1",
+                    name = "Test User",
+                    photoUrl = null,
+                    internshipStartDate = "2026-10-01",
+                    internshipEndDate = "2027-02-01"
+                )
+            }
+
+            override suspend fun fetchTodayAttendanceStatus(monevAccessToken: String): AttendanceHomeData {
+                if (monevAccessToken == "expired_token") {
+                    delay(30)
+                    throw UnauthorizedSessionException("401")
+                }
+                return AttendanceHomeData(
+                    date = "2026-12-08",
+                    hasAttendance = true,
+                    checkInTime = "08:00:00",
+                    checkOutTime = "17:00:00"
+                )
+            }
+
+            override suspend fun fetchAttendances(
+                monevAccessToken: String,
+                participantId: String?,
+                startDate: String?,
+                endDate: String?,
+                limit: Int
+            ): List<AttendanceItem> {
+                if (monevAccessToken == "expired_token") {
+                    delay(30)
+                    throw UnauthorizedSessionException("401")
+                }
+                return emptyList()
+            }
+        }
+        val repo = AttendanceRepositoryImpl(apiClient = fakeApiClient, storage = prefs)
+
+        val (checkRes, mentorRes) = awaitAll(
+            async { repo.checkAttendance(forceRefresh = true, triggerSource = "widget") },
+            async { repo.syncPendingMentorReviews(triggerSource = "mentor_periodic") }
+        )
+
+        assertTrue(checkRes.isSuccess)
+        assertTrue(mentorRes.isSuccess)
+        assertEquals(1, loginCount.get())
+        val ssoRefreshLogs = prefs.getActivityLogs().filter { it.eventCode == "sso.refresh" }
+        assertEquals(1, ssoRefreshLogs.size)
     }
 
     private fun createInMemoryEncryptedPrefs(token: String): EncryptedPreferences {
