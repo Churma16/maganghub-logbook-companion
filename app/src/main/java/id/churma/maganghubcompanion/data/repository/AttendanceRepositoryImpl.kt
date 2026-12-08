@@ -119,7 +119,7 @@ class AttendanceRepositoryImpl(
         }
 
         fun isRecoverableWithFallback(e: Exception): Boolean {
-            if (e is CancellationException || e is UnauthorizedSessionException || e is RateLimitedException) return false
+            if (e is CancellationException || e is UnauthorizedSessionException || e is RateLimitedException || e is ForbiddenException) return false
             if (e is java.net.SocketTimeoutException || e is java.net.UnknownHostException || e is java.net.ConnectException) {
                 return false
             }
@@ -135,8 +135,10 @@ class AttendanceRepositoryImpl(
             else -> defaultMessage
         }
 
+        private val USER_INITIATED_SOURCES = setOf("manual", "widget", "app_launch", "notification", "login")
+
         private fun isUserInitiatedSource(sourceCode: String): Boolean =
-            sourceCode in setOf("manual", "widget", "app_launch", "notification", "login")
+            sourceCode in USER_INITIATED_SOURCES
 
         fun maskUsername(raw: String): String {
             val trimmed = raw.trim()
@@ -344,6 +346,7 @@ class AttendanceRepositoryImpl(
                 if (e is CancellationException) throw e
                 if (e is UnauthorizedSessionException) throw e
                 if (e is RateLimitedException) throw e
+                if (e is ForbiddenException) throw e
                 fetchError = e.message ?: e.javaClass.simpleName
                 lastException = e
                 if (!isRecoverableWithFallback(e) || index == tiers.lastIndex) {
