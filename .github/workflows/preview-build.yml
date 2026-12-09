@@ -64,7 +64,7 @@ jobs:
           distribution: "temurin"
 
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v3
+        uses: gradle/actions/setup-gradle@v4
 
       - name: Grant Execute Permission for Gradlew
         run: chmod +x ./gradlew
@@ -91,7 +91,7 @@ jobs:
       - name: Restore Preview Signing Keystore
         run: |
           if [ -n "$PREVIEW_KEYSTORE_BASE64" ]; then
-            echo "$PREVIEW_KEYSTORE_BASE64" | base64 -d > release.jks
+            echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > release.jks
             echo "[INFO] Dedicated preview keystore restored from repository secret."
           elif [ -n "$RELEASE_KEYSTORE_BASE64" ]; then
             echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > release.jks
@@ -113,12 +113,17 @@ jobs:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
 
       - name: Build Signed Preview APK (Isolated Package & Key)
-        run: |
-          ./gradlew assembleRelease \
-            -PapplicationIdSuffix=".preview" \
-            -PappName="MagangHub Companion (PR #${{ env.PR_NUMBER }})" \
-            -PversionSuffix="${{ env.VERSION_SUFFIX }}" \
-            --stacktrace
+        uses: nick-fields/retry@v3
+        with:
+          timeout_minutes: 20
+          max_attempts: 3
+          retry_on: error
+          command: |
+            ./gradlew assembleRelease \
+              -PapplicationIdSuffix=".preview" \
+              -PappName="MagangHub Companion (PR #${{ env.PR_NUMBER }})" \
+              -PversionSuffix="${{ env.VERSION_SUFFIX }}" \
+              --stacktrace
         env:
           KEYSTORE_PASSWORD: ${{ secrets.PREVIEW_KEYSTORE_PASSWORD || 'maganghub-preview' }}
           KEY_ALIAS: ${{ secrets.PREVIEW_KEY_ALIAS || 'maganghub-preview' }}
