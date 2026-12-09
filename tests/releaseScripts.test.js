@@ -17,7 +17,7 @@ import {
 import {
   sanitizeTitle,
   extractReleaseSnippet,
-  requestOpenRouterTitle,
+  requestAiTitle,
   generateReleaseTitle
 } from '../.github/scripts/generate-release-title.js';
 
@@ -154,8 +154,8 @@ test('sanitizeTitle supports unicode smart quotes', () => {
   assert.strictEqual(result, 'Smart Quoted Title');
 });
 
-test('requestOpenRouterTitle handles missing key and mock responses', async () => {
-  const noKeyResult = await requestOpenRouterTitle({
+test('requestAiTitle handles missing key and mock responses', async () => {
+  const noKeyResult = await requestAiTitle({
     apiKey: '',
     changelogSnippet: 'test'
   });
@@ -168,7 +168,7 @@ test('requestOpenRouterTitle handles missing key and mock responses', async () =
     })
   });
 
-  const title = await requestOpenRouterTitle({
+  const title = await requestAiTitle({
     apiKey: 'mock-key',
     changelogSnippet: '* feat: kemnaker sso auto-login',
     fetchFn: mockFetch
@@ -177,13 +177,13 @@ test('requestOpenRouterTitle handles missing key and mock responses', async () =
   assert.strictEqual(title, 'Kemnaker SSO Auto-Login');
 });
 
-test('requestOpenRouterTitle handles HTTP 500 error and network timeout gracefully', async () => {
+test('requestAiTitle handles HTTP 500 error and network timeout gracefully', async () => {
   const mockHttpError = async () => ({
     ok: false,
     status: 500
   });
 
-  const errorResult = await requestOpenRouterTitle({
+  const errorResult = await requestAiTitle({
     apiKey: 'mock-key',
     changelogSnippet: 'test',
     fetchFn: mockHttpError
@@ -194,7 +194,7 @@ test('requestOpenRouterTitle handles HTTP 500 error and network timeout graceful
     throw new Error('ETIMEDOUT');
   };
 
-  const timeoutResult = await requestOpenRouterTitle({
+  const timeoutResult = await requestAiTitle({
     apiKey: 'mock-key',
     changelogSnippet: 'test',
     fetchFn: mockNetworkError

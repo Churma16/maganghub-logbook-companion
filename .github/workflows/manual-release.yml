@@ -106,8 +106,8 @@ jobs:
       - name: Generate AI Release Title
         if: ${{ inputs.dry_run == false }}
         env:
-          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          OPENROUTER_MODEL: 'openrouter/free'
+          NINEROUTER_API_KEY: ${{ secrets.NINEROUTER_API_KEY }}
+          NINEROUTER_MODEL: '9router/dev-smart'
           TAG_NAME: ${{ env.RELEASE_TAG }}
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: node .github/scripts/generate-release-title.js

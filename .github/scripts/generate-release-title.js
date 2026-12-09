@@ -102,20 +102,20 @@ export function extractReleaseSnippet(notesFilePath, tagName = '', maxCharacters
 }
 
 /**
- * Requests a concise release title from OpenRouter chat completions.
+ * Requests a concise release title from 9router chat completions.
  *
  * @param {object} params
- * @param {string} params.apiKey - OpenRouter API key.
- * @param {string} [params.model] - Model slug or router (defaults to 'openrouter/free').
+ * @param {string} params.apiKey - 9router API key.
+ * @param {string} [params.model] - Model slug or router (defaults to '9router/dev-smart').
  * @param {string} params.changelogSnippet - Truncated changelog content.
  * @param {string} [params.repository] - GitHub repository (owner/repo).
  * @param {number} [params.timeoutMs=15000] - Timeout in milliseconds.
  * @param {typeof fetch} [params.fetchFn=fetch] - Fetch function for testing injection.
  * @returns {Promise<string | null>} Sanitized title or null on failure.
  */
-export async function requestOpenRouterTitle({
+export async function requestAiTitle({
   apiKey,
-  model = 'openrouter/free',
+  model = '9router/dev-smart',
   changelogSnippet,
   repository = '',
   timeoutMs = 15000,
@@ -133,7 +133,7 @@ export async function requestOpenRouterTitle({
   const userPrompt = `Changelog:\n${changelogSnippet}`;
 
   const payload = {
-    model: model || 'openrouter/free',
+    model: model || '9router/dev-smart',
     messages: [
       { role: 'system', content: systemPrompt },
       { role: 'user', content: userPrompt }
@@ -153,7 +153,7 @@ export async function requestOpenRouterTitle({
   const timeoutId = setTimeout(() => abortController.abort(), timeoutMs);
 
   try {
-    const response = await fetchFn('https://openrouter.ai/api/v1/chat/completions', {
+    const response = await fetchFn('https://api.9router.com/v1/chat/completions', {
       method: 'POST',
       headers,
       body: JSON.stringify(payload),
@@ -161,7 +161,7 @@ export async function requestOpenRouterTitle({
     });
 
     if (!response.ok) {
-      console.warn(`[WARN] OpenRouter API responded with HTTP status ${response.status}`);
+      console.warn(`[WARN] 9router API responded with HTTP status ${response.status}`);
       return null;
     }
 
@@ -169,14 +169,14 @@ export async function requestOpenRouterTitle({
     const rawContent = data?.choices?.[0]?.message?.content;
 
     if (!rawContent || typeof rawContent !== 'string') {
-      console.warn('[WARN] OpenRouter response did not contain message content.');
+      console.warn('[WARN] 9router response did not contain message content.');
       return null;
     }
 
     const cleanTitle = sanitizeTitle(rawContent);
     return cleanTitle.length >= 3 ? cleanTitle : null;
   } catch (error) {
-    console.warn(`[WARN] OpenRouter request failed: ${error.message}`);
+    console.warn(`[WARN] 9router request failed: ${error.message}`);
     return null;
   } finally {
     clearTimeout(timeoutId);
@@ -184,15 +184,15 @@ export async function requestOpenRouterTitle({
 }
 
 /**
- * Coordinates generating release notes and requesting AI title from OpenRouter,
+ * Coordinates generating release notes and requesting AI title from 9router,
  * writing the resulting RELEASE_NAME to $GITHUB_ENV and release-notes.md.
  *
  * @param {object} [options={}] - Config overrides.
  * @returns {Promise<{ releaseName: string, releaseBody: string }>} Resulting release metadata.
  */
 export async function generateReleaseTitle(options = {}) {
-  const apiKey = options.apiKey ?? process.env.OPENROUTER_API_KEY ?? '';
-  const model = options.model ?? process.env.OPENROUTER_MODEL ?? 'openrouter/free';
+  const apiKey = options.apiKey ?? process.env.NINEROUTER_API_KEY ?? '';
+  const model = options.model ?? process.env.NINEROUTER_MODEL ?? '9router/dev-smart';
   const tagName = options.tagName ?? process.env.TAG_NAME ?? '';
   const repository = options.repository ?? process.env.GITHUB_REPOSITORY ?? '';
   const notesFile = options.notesFile ?? process.env.NOTES_FILE ?? 'release-notes.md';
@@ -206,9 +206,9 @@ export async function generateReleaseTitle(options = {}) {
   let aiTitle = null;
 
   if (!apiKey) {
-    console.warn('[WARN] OPENROUTER_API_KEY is not set. Falling back to tag name as title.');
+    console.warn('[WARN] NINEROUTER_API_KEY is not set. Falling back to tag name as title.');
   } else {
-    aiTitle = await requestOpenRouterTitle({
+    aiTitle = await requestAiTitle({
       apiKey,
       model,
       changelogSnippet: snippet,
@@ -216,6 +216,7 @@ export async function generateReleaseTitle(options = {}) {
       fetchFn
     });
   }
+
 
   let finalReleaseName = tagName || 'Release';
 
