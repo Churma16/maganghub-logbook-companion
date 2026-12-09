@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.0] - 2026-12-09
+
+* feat(auth): add sliding cooldown for SSO 403/429 blocks (#60)
+* feat(scheduler): separate attendance and mentor check concerns and deduplicate triggers (#57) (#59)
+* feat(audit-log): add local 7-day activity audit log screen (#56)
+* feat: auto check app update on launch with 12h cache (#55)
+
 ## [0.5.0] - 2026-12-03
 
 * feat: optional Always-On foreground service & OEM autostart shortcut (#54)
