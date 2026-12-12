@@ -50,12 +50,7 @@ jobs:
         run: chmod +x ./gradlew
 
       - name: Run Unit Tests & Lint
-        uses: nick-fields/retry@v3
-        with:
-          timeout_minutes: 15
-          max_attempts: 3
-          retry_on: error
-          command: ./gradlew testDebugUnitTest --continue
+        run: ./gradlew testDebugUnitTest --continue
 
       - name: Restore Release Keystore
         if: github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'build-apk')
@@ -80,12 +75,7 @@ jobs:
 
       - name: Build Signed Release APK
         if: github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'build-apk')
-        uses: nick-fields/retry@v3
-        with:
-          timeout_minutes: 20
-          max_attempts: 3
-          retry_on: error
-          command: ./gradlew assembleRelease --stacktrace
+        run: ./gradlew assembleRelease --stacktrace
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD || 'maganghub' }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS || 'maganghub' }}

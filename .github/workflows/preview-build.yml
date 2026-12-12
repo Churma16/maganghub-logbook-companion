@@ -113,17 +113,12 @@ jobs:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
 
       - name: Build Signed Preview APK (Isolated Package & Key)
-        uses: nick-fields/retry@v3
-        with:
-          timeout_minutes: 20
-          max_attempts: 3
-          retry_on: error
-          command: |
-            ./gradlew assembleRelease \
-              -PapplicationIdSuffix=".preview" \
-              -PappName="MagangHub Companion (PR #${{ env.PR_NUMBER }})" \
-              -PversionSuffix="${{ env.VERSION_SUFFIX }}" \
-              --stacktrace
+        run: |
+          ./gradlew assembleRelease \
+            -PapplicationIdSuffix=".preview" \
+            -PappName="MagangHub Companion (PR #${{ env.PR_NUMBER }})" \
+            -PversionSuffix="${{ env.VERSION_SUFFIX }}" \
+            --stacktrace
         env:
           KEYSTORE_PASSWORD: ${{ secrets.PREVIEW_KEYSTORE_PASSWORD || 'maganghub-preview' }}
           KEY_ALIAS: ${{ secrets.PREVIEW_KEY_ALIAS || 'maganghub-preview' }}
