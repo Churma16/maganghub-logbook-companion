@@ -1,6 +1,10 @@
 package id.churma.maganghubcompanion.ui.screens
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
@@ -50,9 +54,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,25 +77,46 @@ import id.churma.maganghubcompanion.data.model.ActivityLogEntry
 import id.churma.maganghubcompanion.data.model.ActivityLogFilter
 import id.churma.maganghubcompanion.data.model.ActivityLogFormatter
 import id.churma.maganghubcompanion.data.model.ActivityLogLevel
+import id.churma.maganghubcompanion.data.model.SchedulerRunEvent
+import id.churma.maganghubcompanion.ui.components.SchedulerTimelineCard
+import id.churma.maganghubcompanion.ui.components.SchedulerTimelineFullScreen
 import id.churma.maganghubcompanion.ui.theme.KemnakerSky
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ActivityLogScreen(
     logs: List<ActivityLogEntry>,
+    schedulerRuns: List<SchedulerRunEvent>,
+    nextTriggerMillis: Long,
+    lastMentorCheckMillis: Long,
+    mentorTtlMillis: Long,
+    windowStartHour: Int,
+    windowEndHour: Int,
     onBack: () -> Unit,
     onClearLogs: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    BackHandler(onBack = onBack)
-
     var isRawMode by remember { mutableStateOf(false) }
     var selectedFilter by remember { mutableStateOf(ActivityLogFilter.ALL) }
     var showClearDialog by remember { mutableStateOf(false) }
+    var isTimelineExpanded by rememberSaveable { mutableStateOf(false) }
 
     val context = LocalContext.current
+    val activity = remember(context) { context.findActivity() }
     val clipboardManager = LocalClipboardManager.current
     val isDark = MaterialTheme.colorScheme.background.red < 0.2f
+
+    BackHandler(enabled = !isTimelineExpanded, onBack = onBack)
+    BackHandler(enabled = isTimelineExpanded) { isTimelineExpanded = false }
+
+    // Layar penuh jalur 24 jam dipaksa landscape; penutupan mengembalikan orientasi bebas.
+    LaunchedEffect(isTimelineExpanded) {
+        activity?.requestedOrientation = if (isTimelineExpanded) {
+            ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+    }
 
     val filteredLogs = remember(logs, selectedFilter) {
         ActivityLogFormatter.filter(logs, selectedFilter)
@@ -103,6 +130,18 @@ fun ActivityLogScreen(
 
     val cardBorderColor = if (isDark) Color(0xFF283548) else Color(0xFFE2E8F0)
     val cardBorder = BorderStroke(1.dp, cardBorderColor)
+
+    if (isTimelineExpanded) {
+        SchedulerTimelineFullScreen(
+            events = schedulerRuns,
+            nextTriggerMillis = nextTriggerMillis,
+            lastMentorCheckMillis = lastMentorCheckMillis,
+            mentorTtlMillis = mentorTtlMillis,
+            onDismiss = { isTimelineExpanded = false },
+            modifier = modifier
+        )
+        return
+    }
 
     Surface(
         modifier = modifier.fillMaxSize(),
@@ -154,6 +193,19 @@ fun ActivityLogScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+            )
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // Jalur pengecekan scheduler hari ini
+            SchedulerTimelineCard(
+                events = schedulerRuns,
+                nextTriggerMillis = nextTriggerMillis,
+                lastMentorCheckMillis = lastMentorCheckMillis,
+                mentorTtlMillis = mentorTtlMillis,
+                startHour = windowStartHour,
+                endHour = windowEndHour,
+                onExpand = { isTimelineExpanded = true }
             )
 
             Spacer(modifier = Modifier.height(10.dp))
@@ -375,7 +427,7 @@ fun ActivityLogScreen(
         AlertDialog(
             onDismissRequest = { showClearDialog = false },
             title = { Text("Hapus log aktivitas?") },
-            text = { Text("Seluruh riwayat aktivitas di perangkat ini akan dihapus.") },
+            text = { Text("Seluruh riwayat aktivitas dan jejak jalur pengecekan di perangkat ini akan dihapus.") },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -524,4 +576,13 @@ private fun ActivityLogRow(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
+}
+
+private fun Context.findActivity(): Activity? {
+    var current: Context = this
+    while (current is ContextWrapper) {
+        if (current is Activity) return current
+        current = current.baseContext
+    }
+    return current as? Activity
 }

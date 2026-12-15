@@ -6,6 +6,7 @@ import id.churma.maganghubcompanion.data.model.AttendanceStatus
 import id.churma.maganghubcompanion.data.model.DailyWorkPhase
 import id.churma.maganghubcompanion.data.model.LegalDocumentType
 import id.churma.maganghubcompanion.data.model.ReminderSettings
+import id.churma.maganghubcompanion.data.model.SchedulerRunEvent
 import id.churma.maganghubcompanion.data.model.ThemeMode
 import id.churma.maganghubcompanion.data.model.UpdateCheckState
 import id.churma.maganghubcompanion.data.model.WorkPhaseResolver
@@ -39,6 +40,10 @@ data class AttendanceUiState(
     val updateCheckState: UpdateCheckState = UpdateCheckState.Idle,
     val lastUpdateCheckTimestamp: Long = 0L,
     val activityLogs: List<ActivityLogEntry> = emptyList(),
+    val schedulerRuns: List<SchedulerRunEvent> = emptyList(),
+    val nextTriggerMillis: Long = 0L,
+    val lastMentorCheckMillis: Long = 0L,
+    val mentorTtlMillis: Long = 0L,
     val isActivityLogOpen: Boolean = false
 ) {
     val isAttended: Boolean
