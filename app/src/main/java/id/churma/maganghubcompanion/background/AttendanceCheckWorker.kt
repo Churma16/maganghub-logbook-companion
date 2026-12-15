@@ -21,7 +21,10 @@ import id.churma.maganghubcompanion.data.model.AttendanceCheckResult
 import id.churma.maganghubcompanion.data.model.AttendanceHomeData
 import id.churma.maganghubcompanion.data.model.AttendanceStatus
 import id.churma.maganghubcompanion.data.model.ReminderSettings
+import id.churma.maganghubcompanion.data.model.SchedulerConcern
+import id.churma.maganghubcompanion.data.model.SchedulerRunOutcome
 import id.churma.maganghubcompanion.data.repository.AttendanceRepositoryImpl
+import id.churma.maganghubcompanion.util.SchedulerRunRecorder
 import id.churma.maganghubcompanion.widget.AttendanceWidgetHelper
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -179,6 +182,16 @@ class AttendanceCheckWorker(
         val lastCheckMillis = prefs?.getLastCheckTimestamp() ?: 0L
         val rawTrigger = inputData.getString(KEY_TRIGGER_SOURCE) ?: TRIGGER_PERIODIC
 
+        fun recordAbsensi(outcome: SchedulerRunOutcome) {
+            SchedulerRunRecorder.record(SchedulerConcern.ABSENSI, outcome, rawTrigger)
+        }
+
+        fun recordCycleFailure(error: Throwable) {
+            val outcome = SchedulerRunRecorder.outcomeForFailure(error)
+            recordAbsensi(outcome)
+            SchedulerRunRecorder.record(SchedulerConcern.PENDING_MENTOR, outcome, rawTrigger)
+        }
+
         val isAttendanceAlreadyConfirmed = shouldSkipAttendanceCheck(
             todayDateString = todayDateString,
             cachedHomeData = cachedHomeData
@@ -192,6 +205,12 @@ class AttendanceCheckWorker(
             )
         ) {
             Log.i(TAG, "Skipping duplicate automatic check (source=$rawTrigger, checked ${(System.currentTimeMillis() - lastCheckMillis) / 1000}s ago).")
+            recordAbsensi(SchedulerRunOutcome.SKIPPED_DUPLICATE)
+            SchedulerRunRecorder.record(
+                SchedulerConcern.PENDING_MENTOR,
+                SchedulerRunOutcome.SKIPPED_DUPLICATE,
+                rawTrigger
+            )
             AttendanceAlarmScheduler.scheduleNextAlarm(appContext)
             return@withLock Result.success()
         }
@@ -210,6 +229,9 @@ class AttendanceCheckWorker(
             isMentorCheckDue = isMentorDue
         )
 
+        fun absensiSuccessOutcome(): SchedulerRunOutcome =
+            if (shouldSkip) SchedulerRunOutcome.SKIPPED_SETTLED else SchedulerRunOutcome.RAN
+
         val homeData: AttendanceHomeData?
         var pendingMentorCount: Int? = null
         var approvedMentorCount = 0
@@ -217,11 +239,17 @@ class AttendanceCheckWorker(
         if (shouldSkip) {
             Log.i(TAG, "Today's status settled ($todayDateString) and mentor check not due. Skipping network check to save battery.")
             homeData = cachedHomeData
+            SchedulerRunRecorder.record(
+                SchedulerConcern.PENDING_MENTOR,
+                SchedulerRunOutcome.SKIPPED_NOT_DUE,
+                rawTrigger
+            )
         } else {
             val repository = try {
                 MagangHubApp.instance.attendanceRepository
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to obtain AttendanceRepository instance", e)
+                recordAbsensi(SchedulerRunOutcome.FAILED_NETWORK)
                 return@withLock Result.retry()
             }
 
@@ -263,6 +291,7 @@ class AttendanceCheckWorker(
                     if (settings.isEnabled) {
                         AttendanceAlarmScheduler.scheduleNextAlarm(appContext, overrideTriggerMillis = resumeEpochMillis)
                     }
+                    recordCycleFailure(failureException)
                     return@withLock Result.success()
                 }
 
@@ -274,6 +303,7 @@ class AttendanceCheckWorker(
                 // Reschedule next alarm attempt
                 AttendanceAlarmScheduler.scheduleNextAlarm(appContext)
                 AttendanceWidgetHelper.updateWidget(appContext)
+                recordCycleFailure(failureException)
                 return@withLock if (runAttemptCount >= 3) {
                     Log.w(TAG, "Verification failed after $runAttemptCount attempts. Abandoning worker retry.")
                     Result.failure()
@@ -337,6 +367,7 @@ class AttendanceCheckWorker(
 
         if (homeData == null) {
             AttendanceAlarmScheduler.scheduleNextAlarm(appContext)
+            recordAbsensi(absensiSuccessOutcome())
             return@withLock Result.success()
         }
 
@@ -351,6 +382,7 @@ class AttendanceCheckWorker(
                 NotificationHelper.cancelReminder(appContext)
             }
             AttendanceAlarmScheduler.scheduleNextAlarm(appContext)
+            recordAbsensi(absensiSuccessOutcome())
             return@withLock Result.success()
         }
 
@@ -359,6 +391,7 @@ class AttendanceCheckWorker(
             Log.i(TAG, "Today is holiday or scheduled off-day. Skipping reminder.")
             NotificationHelper.cancelReminder(appContext)
             AttendanceAlarmScheduler.scheduleNextAlarm(appContext)
+            recordAbsensi(SchedulerRunOutcome.SKIPPED_HOLIDAY)
             return@withLock Result.success()
         }
 
@@ -366,6 +399,7 @@ class AttendanceCheckWorker(
             Log.i(TAG, "Internship inactive. Skipping reminder.")
             NotificationHelper.cancelReminder(appContext)
             AttendanceAlarmScheduler.scheduleNextAlarm(appContext)
+            recordAbsensi(SchedulerRunOutcome.SKIPPED_INACTIVE)
             return@withLock Result.success()
         }
 
@@ -375,6 +409,7 @@ class AttendanceCheckWorker(
         if (!isWithinWindow) {
             Log.i(TAG, "Current hour ($currentHour WIB) outside reminder window [${settings.startHour}-${settings.endHour}) or reminder disabled.")
             AttendanceAlarmScheduler.scheduleNextAlarm(appContext)
+            recordAbsensi(absensiSuccessOutcome())
             return@withLock Result.success()
         }
 
@@ -390,6 +425,7 @@ class AttendanceCheckWorker(
 
         // Reschedule next exact alarm
         AttendanceAlarmScheduler.scheduleNextAlarm(appContext)
+        recordAbsensi(absensiSuccessOutcome())
         Result.success()
     }
 }

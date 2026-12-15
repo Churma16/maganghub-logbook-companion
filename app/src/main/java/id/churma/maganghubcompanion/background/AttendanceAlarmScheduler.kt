@@ -35,6 +35,7 @@ object AttendanceAlarmScheduler {
     private const val KEY_STATE_LAST_MENTOR_REMINDER_TIME = "state_last_mentor_reminder_time"
     private const val KEY_STATE_CONGRATS_SENT = "state_congrats_sent"
     private const val KEY_STATE_AUTH_ALERT_SENT = "state_auth_alert_sent"
+    private const val KEY_NEXT_TRIGGER_MILLIS = "state_next_trigger_millis"
 
     /**
      * Resets or rolls over daily scheduler state when a new calendar day in WIB starts.
@@ -53,6 +54,21 @@ object AttendanceAlarmScheduler {
             .putBoolean(KEY_STATE_AUTH_ALERT_SENT, false)
             .apply()
     }
+
+    /**
+     * Menyimpan waktu alarm yang benar-benar dipasang. Nilai 0 berarti tidak ada alarm aktif.
+     * Dibaca UI agar totol rencana menunjuk jadwal nyata, bukan hasil undian ulang jitter.
+     */
+    fun setNextTriggerMillis(context: Context, triggerMillis: Long) {
+        context.getSharedPreferences(PREFS_SCHEDULER_STATE, Context.MODE_PRIVATE)
+            .edit()
+            .putLong(KEY_NEXT_TRIGGER_MILLIS, triggerMillis)
+            .apply()
+    }
+
+    fun getNextTriggerMillis(context: Context): Long =
+        context.getSharedPreferences(PREFS_SCHEDULER_STATE, Context.MODE_PRIVATE)
+            .getLong(KEY_NEXT_TRIGGER_MILLIS, 0L)
 
     fun getDailyReminderCount(context: Context): Int {
         val prefs = context.getSharedPreferences(PREFS_SCHEDULER_STATE, Context.MODE_PRIVATE)
@@ -147,6 +163,7 @@ object AttendanceAlarmScheduler {
 
         if (!settings.isEnabled && overrideTriggerMillis == null) {
             Log.i(TAG, "Reminders are disabled in settings. Skipping alarm scheduling.")
+            setNextTriggerMillis(context, 0L)
             cancelAlarm(context)
             return
         }
@@ -156,6 +173,7 @@ object AttendanceAlarmScheduler {
         } else {
             calculateNextTriggerMillis(context, settings)
         }
+        setNextTriggerMillis(context, triggerEpochMillis)
 
         val intent = Intent(context, AttendanceAlarmReceiver::class.java).apply {
             action = ACTION_ALARM_TRIGGER

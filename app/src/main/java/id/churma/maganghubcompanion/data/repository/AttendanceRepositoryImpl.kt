@@ -23,12 +23,15 @@ import id.churma.maganghubcompanion.data.model.FeedbackRequest
 import id.churma.maganghubcompanion.data.model.FeedbackResponse
 import id.churma.maganghubcompanion.data.model.MentorSyncResult
 import id.churma.maganghubcompanion.data.model.ReminderSettings
+import id.churma.maganghubcompanion.data.model.SchedulerConcern
+import id.churma.maganghubcompanion.data.model.SchedulerRunOutcome
 import id.churma.maganghubcompanion.data.model.ThemeMode
 import id.churma.maganghubcompanion.data.model.UpdateCheckState
 import id.churma.maganghubcompanion.data.model.UserProfileData
 import id.churma.maganghubcompanion.data.model.UserSession
 import id.churma.maganghubcompanion.data.storage.EncryptedPreferences
 import id.churma.maganghubcompanion.util.VersionComparator
+import id.churma.maganghubcompanion.util.SchedulerRunRecorder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -251,6 +254,11 @@ class AttendanceRepositoryImpl(
                     if (loginResult.isFailure) {
                         throw (loginResult.exceptionOrNull() ?: UnauthorizedSessionException("Auto-login failed"))
                     }
+                    SchedulerRunRecorder.record(
+                        SchedulerConcern.SESI,
+                        SchedulerRunOutcome.REFRESHED,
+                        sourceCode
+                    )
                     storage.getAccessToken()
                 }
             }
@@ -260,39 +268,50 @@ class AttendanceRepositoryImpl(
             block(currentToken.orEmpty())
         } catch (e: UnauthorizedSessionException) {
             val failedToken = currentToken.orEmpty()
-            val refreshedToken = authMutex.withLock {
-                val latestToken = storage.getAccessToken()
-                if (!latestToken.isNullOrBlank() && latestToken != failedToken) {
-                    Log.i(TAG, "Token already refreshed by concurrent request; reusing updated token (source=$sourceCode).")
-                    latestToken
-                } else {
-                    // Token expired: attempt automatic re-login if credentials exist
-                    val savedUsername = storage.getUsername()
-                    val savedPassword = storage.getPassword()
-                    if (savedUsername.isNullOrBlank() || savedPassword.isNullOrBlank()) {
-                        throw e
+            val refreshedToken = try {
+                authMutex.withLock {
+                    val latestToken = storage.getAccessToken()
+                    if (!latestToken.isNullOrBlank() && latestToken != failedToken) {
+                        Log.i(TAG, "Token already refreshed by concurrent request; reusing updated token (source=$sourceCode).")
+                        latestToken
+                    } else {
+                        // Token expired: attempt automatic re-login if credentials exist
+                        val savedUsername = storage.getUsername()
+                        val savedPassword = storage.getPassword()
+                        if (savedUsername.isNullOrBlank() || savedPassword.isNullOrBlank()) {
+                            throw e
+                        }
+
+                        guardAutoLoginAllowedLocked(sourceCode)
+
+                        Log.w(TAG, "Access token expired (401). Attempting re-authentication with Kemnaker SSO...")
+                        val reloginResult = performLoginLocked(savedUsername, savedPassword)
+                        if (reloginResult.isFailure) {
+                            throw reloginResult.exceptionOrNull() ?: e
+                        }
+
+                        ActivityLogRecorder.record(
+                            storage = storage,
+                            category = ActivityLogCategory.STATUS_CHECK,
+                            level = ActivityLogLevel.INFO,
+                            title = "Sesi SSO diperbarui",
+                            subtitle = "Login ulang otomatis berhasil",
+                            eventCode = "sso.refresh",
+                            rawDetails = "source=$sourceCode result=ok"
+                        )
+                        SchedulerRunRecorder.record(
+                            SchedulerConcern.SESI,
+                            SchedulerRunOutcome.REFRESHED,
+                            sourceCode
+                        )
+
+                        storage.getAccessToken().orEmpty()
                     }
-
-                    guardAutoLoginAllowedLocked(sourceCode)
-
-                    Log.w(TAG, "Access token expired (401). Attempting re-authentication with Kemnaker SSO...")
-                    val reloginResult = performLoginLocked(savedUsername, savedPassword)
-                    if (reloginResult.isFailure) {
-                        throw reloginResult.exceptionOrNull() ?: e
-                    }
-
-                    ActivityLogRecorder.record(
-                        storage = storage,
-                        category = ActivityLogCategory.STATUS_CHECK,
-                        level = ActivityLogLevel.INFO,
-                        title = "Sesi SSO diperbarui",
-                        subtitle = "Login ulang otomatis berhasil",
-                        eventCode = "sso.refresh",
-                        rawDetails = "source=$sourceCode result=ok"
-                    )
-
-                    storage.getAccessToken().orEmpty()
                 }
+            } catch (refreshFailure: Exception) {
+                if (refreshFailure is CancellationException) throw refreshFailure
+                SchedulerRunRecorder.recordFailure(SchedulerConcern.SESI, refreshFailure, sourceCode)
+                throw refreshFailure
             }
 
             block(refreshedToken)
@@ -391,6 +410,11 @@ class AttendanceRepositoryImpl(
                 val homeData = executeWithValidToken(sourceLabel) { token ->
                     apiClient.fetchTodayAttendanceStatus(token)
                 }
+                SchedulerRunRecorder.record(
+                    SchedulerConcern.SESI,
+                    SchedulerRunOutcome.RAN,
+                    sourceLabel
+                )
 
                 val status = homeData.toAttendanceStatus()
                 val now = System.currentTimeMillis()
@@ -449,13 +473,28 @@ class AttendanceRepositoryImpl(
                         pendingCount = mentorSync.pendingCount
                         approvedCount = mentorSync.approvedCount
                         debugMsg = mentorSync.debugMsg
+                        SchedulerRunRecorder.record(
+                            SchedulerConcern.PENDING_MENTOR,
+                            SchedulerRunOutcome.RAN,
+                            sourceLabel
+                        )
                     } catch (ae: Exception) {
                         if (ae is CancellationException) throw ae
                         if (ae is UnauthorizedSessionException) throw ae
                         Log.w(TAG, "Best-effort attendances fetch for mentor review count failed: ${ae.message}")
+                        SchedulerRunRecorder.recordFailure(
+                            SchedulerConcern.PENDING_MENTOR,
+                            ae,
+                            sourceLabel
+                        )
                     }
                 } else {
                     Log.d(TAG, "Skipping mentor review fetch (throttled, last check: ${(now - lastMentorCheck) / 60000} mins ago)")
+                    SchedulerRunRecorder.record(
+                        SchedulerConcern.PENDING_MENTOR,
+                        SchedulerRunOutcome.SKIPPED_NOT_DUE,
+                        sourceLabel
+                    )
                 }
 
                 _sessionFlow.value = storage.getUserSession()
@@ -542,6 +581,16 @@ class AttendanceRepositoryImpl(
             }
             val now = System.currentTimeMillis()
             _sessionFlow.value = storage.getUserSession()
+            SchedulerRunRecorder.record(
+                SchedulerConcern.SESI,
+                SchedulerRunOutcome.RAN,
+                sourceLabel
+            )
+            SchedulerRunRecorder.record(
+                SchedulerConcern.PENDING_MENTOR,
+                SchedulerRunOutcome.RAN,
+                sourceLabel
+            )
 
             val triggerLabel = formatTriggerLabel(triggerSource)
             val summaryText = buildString {
@@ -567,6 +616,7 @@ class AttendanceRepositoryImpl(
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             Log.e(TAG, "Pending mentor review sync failed", e)
+            SchedulerRunRecorder.recordFailure(SchedulerConcern.PENDING_MENTOR, e, sourceLabel)
             val sanitizedErr = ActivityLogFormatter.sanitizeErrorDetail(e)
             val triggerLabel = formatTriggerLabel(triggerSource)
             val errorBase = sanitizeErrorMessage(sanitizedErr, "Gagal memeriksa logbook pending")
