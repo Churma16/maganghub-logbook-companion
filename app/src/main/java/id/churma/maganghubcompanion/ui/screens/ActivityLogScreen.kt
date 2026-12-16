@@ -90,10 +90,12 @@ fun ActivityLogScreen(
     nextTriggerMillis: Long,
     lastMentorCheckMillis: Long,
     mentorTtlMillis: Long,
+    mentorReminderEnabled: Boolean,
     windowStartHour: Int,
     windowEndHour: Int,
     onBack: () -> Unit,
     onClearLogs: () -> Unit,
+    onRefreshTimeline: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var isRawMode by remember { mutableStateOf(false) }
@@ -106,8 +108,15 @@ fun ActivityLogScreen(
     val clipboardManager = LocalClipboardManager.current
     val isDark = MaterialTheme.colorScheme.background.red < 0.2f
 
+    // Menutup tampilan penuh juga membaca ulang jadwal alarm: rotasi menjalankan ulang
+    // Activity dan menjadwalkan alarm baru dengan jitter yang berbeda.
+    val collapseTimeline = {
+        isTimelineExpanded = false
+        onRefreshTimeline()
+    }
+
     BackHandler(enabled = !isTimelineExpanded, onBack = onBack)
-    BackHandler(enabled = isTimelineExpanded) { isTimelineExpanded = false }
+    BackHandler(enabled = isTimelineExpanded) { collapseTimeline() }
 
     // Layar penuh jalur 24 jam dipaksa landscape; penutupan mengembalikan orientasi bebas.
     LaunchedEffect(isTimelineExpanded) {
@@ -137,7 +146,8 @@ fun ActivityLogScreen(
             nextTriggerMillis = nextTriggerMillis,
             lastMentorCheckMillis = lastMentorCheckMillis,
             mentorTtlMillis = mentorTtlMillis,
-            onDismiss = { isTimelineExpanded = false },
+            mentorReminderEnabled = mentorReminderEnabled,
+            onDismiss = collapseTimeline,
             modifier = modifier
         )
         return
@@ -203,6 +213,7 @@ fun ActivityLogScreen(
                 nextTriggerMillis = nextTriggerMillis,
                 lastMentorCheckMillis = lastMentorCheckMillis,
                 mentorTtlMillis = mentorTtlMillis,
+                mentorReminderEnabled = mentorReminderEnabled,
                 startHour = windowStartHour,
                 endHour = windowEndHour,
                 onExpand = { isTimelineExpanded = true }

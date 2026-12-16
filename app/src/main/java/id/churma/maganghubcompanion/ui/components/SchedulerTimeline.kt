@@ -3,6 +3,8 @@ package id.churma.maganghubcompanion.ui.components
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -50,6 +52,7 @@ fun SchedulerTimelineCard(
     nextTriggerMillis: Long,
     lastMentorCheckMillis: Long,
     mentorTtlMillis: Long,
+    mentorReminderEnabled: Boolean,
     startHour: Int,
     endHour: Int,
     onExpand: () -> Unit,
@@ -74,7 +77,7 @@ fun SchedulerTimelineCard(
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        text = "Tiap totol satu putaran scheduler. Totol kosong berarti dilewati.",
+                        text = "Tiap totol satu putaran otomatis. Kosong berarti dilewati, cincin adalah alarm berikutnya.",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -94,6 +97,7 @@ fun SchedulerTimelineCard(
                 nextTriggerMillis = nextTriggerMillis,
                 lastMentorCheckMillis = lastMentorCheckMillis,
                 mentorTtlMillis = mentorTtlMillis,
+                mentorReminderEnabled = mentorReminderEnabled,
                 windowStartMinute = window.first,
                 windowEndMinute = window.last,
                 nowMillis = nowMillis,
@@ -120,6 +124,7 @@ fun SchedulerTimelineFullScreen(
     nextTriggerMillis: Long,
     lastMentorCheckMillis: Long,
     mentorTtlMillis: Long,
+    mentorReminderEnabled: Boolean,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -163,6 +168,7 @@ fun SchedulerTimelineFullScreen(
                 nextTriggerMillis = nextTriggerMillis,
                 lastMentorCheckMillis = lastMentorCheckMillis,
                 mentorTtlMillis = mentorTtlMillis,
+                mentorReminderEnabled = mentorReminderEnabled,
                 windowStartMinute = 0,
                 windowEndMinute = SchedulerRunTimeline.MINUTES_PER_DAY,
                 nowMillis = nowMillis,
@@ -178,10 +184,15 @@ fun SchedulerTimelineFullScreen(
             SchedulerTimelineLegend()
             Spacer(modifier = Modifier.height(12.dp))
 
-            val plannedMillis = nextTriggerMillis.takeIf { it > 0L }
+            val plannedMillis = nextTriggerMillis.takeIf { it > nowMillis }
             if (plannedMillis != null) {
+                val dayLabel = if (SchedulerRunTimeline.isSameWibDay(plannedMillis, nowMillis)) {
+                    ""
+                } else {
+                    "besok "
+                }
                 Text(
-                    text = "Alarm berikutnya: ${SchedulerRunTimeline.clockLabel(plannedMillis)} WIB",
+                    text = "Alarm berikutnya: $dayLabel${SchedulerRunTimeline.clockLabel(plannedMillis)} WIB",
                     style = MaterialTheme.typography.labelMedium
                 )
             } else {
@@ -201,6 +212,7 @@ private fun SchedulerTimelineRows(
     nextTriggerMillis: Long,
     lastMentorCheckMillis: Long,
     mentorTtlMillis: Long,
+    mentorReminderEnabled: Boolean,
     windowStartMinute: Int,
     windowEndMinute: Int,
     nowMillis: Long,
@@ -226,7 +238,10 @@ private fun SchedulerTimelineRows(
                 armedTriggerMillis = nextTriggerMillis,
                 lastMentorCheckMillis = lastMentorCheckMillis,
                 mentorTtlMillis = mentorTtlMillis
-            )?.takeIf { SchedulerRunTimeline.isSameWibDay(it, nowMillis) }
+            )
+                ?.takeIf { it > nowMillis }
+                ?.takeIf { SchedulerRunTimeline.isSameWibDay(it, nowMillis) }
+                ?.takeIf { concern != SchedulerConcern.PENDING_MENTOR || mentorReminderEnabled }
             val plannedFraction = plannedMillis?.let {
                 SchedulerRunTimeline.fractionWithinWindow(
                     timestampMillis = it,
@@ -248,7 +263,7 @@ private fun SchedulerTimelineRows(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .semantics { contentDescription = summary },
+                    .semantics(mergeDescendants = true) { contentDescription = summary },
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
@@ -297,6 +312,13 @@ private fun SchedulerTimelineRail(
 
     Canvas(modifier = modifier.height(railHeight)) {
         val centerY = size.height / 2f
+        val markerRadius = 4.5.dp.toPx()
+        // Titik di ujung rel digeser ke dalam agar tidak terpotong separuh.
+        fun markerCenterX(fraction: Float): Float {
+            val maxX = (size.width - markerRadius).coerceAtLeast(markerRadius)
+            return (size.width * fraction).coerceIn(markerRadius, maxX)
+        }
+
         drawLine(
             color = railColor,
             start = Offset(0f, centerY),
@@ -322,8 +344,8 @@ private fun SchedulerTimelineRail(
         markerColors.forEach { (fraction, color) ->
             drawCircle(
                 color = color,
-                radius = 4.5.dp.toPx(),
-                center = Offset(size.width * fraction, centerY)
+                radius = markerRadius,
+                center = Offset(markerCenterX(fraction), centerY)
             )
         }
 
@@ -331,7 +353,7 @@ private fun SchedulerTimelineRail(
             drawCircle(
                 color = outlineColor,
                 radius = 4.dp.toPx(),
-                center = Offset(size.width * fraction, centerY),
+                center = Offset(markerCenterX(fraction), centerY),
                 style = Stroke(width = 1.5.dp.toPx())
             )
         }
@@ -371,13 +393,39 @@ private fun SchedulerTimelineAxisLabels(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SchedulerTimelineLegend() {
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
         LegendItem(SchedulerRunOutcome.RAN)
         LegendItem(SchedulerRunOutcome.SKIPPED_SETTLED)
         LegendItem(SchedulerRunOutcome.REFRESHED)
         LegendItem(SchedulerRunOutcome.FAILED_NETWORK)
+        PlannedLegendItem()
+    }
+}
+
+@Composable
+private fun PlannedLegendItem() {
+    val ringColor = MaterialTheme.colorScheme.outline
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Canvas(modifier = Modifier.width(10.dp).height(10.dp)) {
+            val strokeWidth = 1.5.dp.toPx()
+            drawCircle(
+                color = ringColor,
+                radius = (size.minDimension / 2f) - (strokeWidth / 2f),
+                style = Stroke(width = strokeWidth)
+            )
+        }
+        Spacer(modifier = Modifier.width(4.dp))
+        Text(
+            text = "alarm berikutnya",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 

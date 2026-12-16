@@ -151,10 +151,12 @@ fun MainContent(viewModel: AttendanceViewModel) {
                 nextTriggerMillis = uiState.nextTriggerMillis,
                 lastMentorCheckMillis = uiState.lastMentorCheckMillis,
                 mentorTtlMillis = uiState.mentorTtlMillis,
+                mentorReminderEnabled = uiState.reminderSettings.mentorReminderEnabled,
                 windowStartHour = uiState.reminderSettings.startHour,
                 windowEndHour = uiState.reminderSettings.endHour,
                 onBack = { viewModel.setActivityLogOpen(false) },
                 onClearLogs = { viewModel.clearActivityLogs() },
+                onRefreshTimeline = { viewModel.refreshSchedulerTimeline() },
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
