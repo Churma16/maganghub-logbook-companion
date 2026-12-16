@@ -236,31 +236,37 @@ class AttendanceRepositoryImpl(
 
         // If no token exists, attempt auto-login with stored credentials (double-checked under authMutex)
         if (currentToken.isNullOrBlank()) {
-            currentToken = authMutex.withLock {
-                val latestToken = storage.getAccessToken()
-                if (!latestToken.isNullOrBlank()) {
-                    latestToken
-                } else {
-                    val savedUsername = storage.getUsername()
-                    val savedPassword = storage.getPassword()
-                    if (savedUsername.isNullOrBlank() || savedPassword.isNullOrBlank()) {
-                        throw UnauthorizedSessionException("Belum login. Masukkan kredensial Kemnaker terlebih dahulu.")
-                    }
+            currentToken = try {
+                authMutex.withLock {
+                    val latestToken = storage.getAccessToken()
+                    if (!latestToken.isNullOrBlank()) {
+                        latestToken
+                    } else {
+                        val savedUsername = storage.getUsername()
+                        val savedPassword = storage.getPassword()
+                        if (savedUsername.isNullOrBlank() || savedPassword.isNullOrBlank()) {
+                            throw UnauthorizedSessionException("Belum login. Masukkan kredensial Kemnaker terlebih dahulu.")
+                        }
 
-                    guardAutoLoginAllowedLocked(sourceCode)
+                        guardAutoLoginAllowedLocked(sourceCode)
 
-                    Log.i(TAG, "No active token found; attempting auto-login with stored credentials")
-                    val loginResult = performLoginLocked(savedUsername, savedPassword)
-                    if (loginResult.isFailure) {
-                        throw (loginResult.exceptionOrNull() ?: UnauthorizedSessionException("Auto-login failed"))
+                        Log.i(TAG, "No active token found; attempting auto-login with stored credentials")
+                        val loginResult = performLoginLocked(savedUsername, savedPassword)
+                        if (loginResult.isFailure) {
+                            throw (loginResult.exceptionOrNull() ?: UnauthorizedSessionException("Auto-login failed"))
+                        }
+                        SchedulerRunRecorder.record(
+                            SchedulerConcern.SESI,
+                            SchedulerRunOutcome.REFRESHED,
+                            sourceCode
+                        )
+                        storage.getAccessToken()
                     }
-                    SchedulerRunRecorder.record(
-                        SchedulerConcern.SESI,
-                        SchedulerRunOutcome.REFRESHED,
-                        sourceCode
-                    )
-                    storage.getAccessToken()
                 }
+            } catch (authFailure: Exception) {
+                if (authFailure is CancellationException) throw authFailure
+                SchedulerRunRecorder.recordFailure(SchedulerConcern.SESI, authFailure, sourceCode)
+                throw authFailure
             }
         }
 
@@ -314,7 +320,13 @@ class AttendanceRepositoryImpl(
                 throw refreshFailure
             }
 
-            block(refreshedToken)
+            try {
+                block(refreshedToken)
+            } catch (retryFailure: Exception) {
+                if (retryFailure is CancellationException) throw retryFailure
+                SchedulerRunRecorder.recordFailure(SchedulerConcern.SESI, retryFailure, sourceCode)
+                throw retryFailure
+            }
         }
     }
 
@@ -332,7 +344,7 @@ class AttendanceRepositoryImpl(
         var debugMsg = storage.getLastMentorSyncDebug()
 
         if (validToken.isBlank()) {
-            return MentorSyncResult(pendingCount, approvedCount, debugMsg)
+            return MentorSyncResult(pendingCount, approvedCount, debugMsg, fetchFailed = true)
         }
 
         val effectiveEndDate = resolveEffectiveEndDate(
@@ -397,7 +409,7 @@ class AttendanceRepositoryImpl(
             }
         }
 
-        return MentorSyncResult(pendingCount, approvedCount, debugMsg)
+        return MentorSyncResult(pendingCount, approvedCount, debugMsg, fetchFailed = fetchError != null)
     }
 
     override suspend fun checkAttendance(
@@ -475,7 +487,11 @@ class AttendanceRepositoryImpl(
                         debugMsg = mentorSync.debugMsg
                         SchedulerRunRecorder.record(
                             SchedulerConcern.PENDING_MENTOR,
-                            SchedulerRunOutcome.RAN,
+                            if (mentorSync.fetchFailed) {
+                                SchedulerRunOutcome.FAILED_NETWORK
+                            } else {
+                                SchedulerRunOutcome.RAN
+                            },
                             sourceLabel
                         )
                     } catch (ae: Exception) {

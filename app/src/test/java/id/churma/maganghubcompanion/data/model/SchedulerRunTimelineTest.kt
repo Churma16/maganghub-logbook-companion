@@ -3,6 +3,11 @@ package id.churma.maganghubcompanion.data.model
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZonedDateTime
+import id.churma.maganghubcompanion.data.api.ForbiddenException
+import id.churma.maganghubcompanion.data.api.KemnakerAuthException
+import id.churma.maganghubcompanion.data.api.RateLimitedException
+import id.churma.maganghubcompanion.data.api.UnauthorizedSessionException
+import id.churma.maganghubcompanion.util.SchedulerRunRecorder
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -196,5 +201,66 @@ class SchedulerRunTimelineTest {
     fun `same wib day compares calendar day not elapsed time`() {
         assertTrue(SchedulerRunTimeline.isSameWibDay(wibMillis(0, 5), wibMillis(23, 55)))
         assertTrue(!SchedulerRunTimeline.isSameWibDay(wibMillis(23, 55), wibMillis(0, 5, dayOffset = 1)))
+    }
+
+    @Test
+    fun `absensi outcome is skipped when attendance already settled`() {
+        assertEquals(
+            SchedulerRunOutcome.SKIPPED_SETTLED,
+            SchedulerRunTimeline.absensiOutcomeFor(
+                isAttendanceAlreadyConfirmed = true,
+                networkSkipped = false
+            )
+        )
+        assertEquals(
+            SchedulerRunOutcome.SKIPPED_SETTLED,
+            SchedulerRunTimeline.absensiOutcomeFor(
+                isAttendanceAlreadyConfirmed = false,
+                networkSkipped = true
+            )
+        )
+        assertEquals(
+            SchedulerRunOutcome.RAN,
+            SchedulerRunTimeline.absensiOutcomeFor(
+                isAttendanceAlreadyConfirmed = false,
+                networkSkipped = false
+            )
+        )
+    }
+
+    @Test
+    fun `only scheduler triggers reach the ledger`() {
+        assertTrue(SchedulerRunRecorder.isSchedulerTrigger("alarm"))
+        assertTrue(SchedulerRunRecorder.isSchedulerTrigger("periodic"))
+        assertTrue(SchedulerRunRecorder.isSchedulerTrigger("always_on"))
+        assertTrue(SchedulerRunRecorder.isSchedulerTrigger(null))
+        assertTrue(!SchedulerRunRecorder.isSchedulerTrigger("manual"))
+        assertTrue(!SchedulerRunRecorder.isSchedulerTrigger("app_launch"))
+        assertTrue(!SchedulerRunRecorder.isSchedulerTrigger("widget"))
+        assertTrue(!SchedulerRunRecorder.isSchedulerTrigger("login"))
+    }
+
+    @Test
+    fun `failure outcome maps auth, cooldown, and network separately`() {
+        assertEquals(
+            SchedulerRunOutcome.FAILED_AUTH,
+            SchedulerRunRecorder.outcomeForFailure(UnauthorizedSessionException())
+        )
+        assertEquals(
+            SchedulerRunOutcome.FAILED_AUTH,
+            SchedulerRunRecorder.outcomeForFailure(KemnakerAuthException("kredensial salah"))
+        )
+        assertEquals(
+            SchedulerRunOutcome.FAILED_COOLDOWN,
+            SchedulerRunRecorder.outcomeForFailure(RateLimitedException(retryAfterSeconds = 600L))
+        )
+        assertEquals(
+            SchedulerRunOutcome.FAILED_COOLDOWN,
+            SchedulerRunRecorder.outcomeForFailure(ForbiddenException())
+        )
+        assertEquals(
+            SchedulerRunOutcome.FAILED_NETWORK,
+            SchedulerRunRecorder.outcomeForFailure(IllegalStateException("koneksi putus"))
+        )
     }
 }

@@ -23,6 +23,7 @@ import id.churma.maganghubcompanion.data.model.AttendanceStatus
 import id.churma.maganghubcompanion.data.model.ReminderSettings
 import id.churma.maganghubcompanion.data.model.SchedulerConcern
 import id.churma.maganghubcompanion.data.model.SchedulerRunOutcome
+import id.churma.maganghubcompanion.data.model.SchedulerRunTimeline
 import id.churma.maganghubcompanion.data.repository.AttendanceRepositoryImpl
 import id.churma.maganghubcompanion.util.SchedulerRunRecorder
 import id.churma.maganghubcompanion.widget.AttendanceWidgetHelper
@@ -186,16 +187,19 @@ class AttendanceCheckWorker(
             SchedulerRunRecorder.record(SchedulerConcern.ABSENSI, outcome, rawTrigger)
         }
 
-        fun recordCycleFailure(error: Throwable) {
-            val outcome = SchedulerRunRecorder.outcomeForFailure(error)
-            recordAbsensi(outcome)
-            SchedulerRunRecorder.record(SchedulerConcern.PENDING_MENTOR, outcome, rawTrigger)
-        }
-
         val isAttendanceAlreadyConfirmed = shouldSkipAttendanceCheck(
             todayDateString = todayDateString,
             cachedHomeData = cachedHomeData
         )
+
+        fun recordCycleFailure(error: Throwable) {
+            val outcome = SchedulerRunRecorder.outcomeForFailure(error)
+            recordAbsensi(outcome)
+            // Jalur cek-mentor sudah mencatat pending di repository; jangan digandakan di sini.
+            if (!isAttendanceAlreadyConfirmed) {
+                SchedulerRunRecorder.record(SchedulerConcern.PENDING_MENTOR, outcome, rawTrigger)
+            }
+        }
 
         if (!isAttendanceAlreadyConfirmed &&
             shouldSkipDuplicateAutoCheck(
@@ -230,7 +234,10 @@ class AttendanceCheckWorker(
         )
 
         fun absensiSuccessOutcome(): SchedulerRunOutcome =
-            if (shouldSkip) SchedulerRunOutcome.SKIPPED_SETTLED else SchedulerRunOutcome.RAN
+            SchedulerRunTimeline.absensiOutcomeFor(
+                isAttendanceAlreadyConfirmed = isAttendanceAlreadyConfirmed,
+                networkSkipped = shouldSkip
+            )
 
         val homeData: AttendanceHomeData?
         var pendingMentorCount: Int? = null

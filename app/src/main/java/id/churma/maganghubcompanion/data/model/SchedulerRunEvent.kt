@@ -171,6 +171,20 @@ object SchedulerRunTimeline {
         outcomes.maxByOrNull { severity(it) } ?: SchedulerRunOutcome.RAN
 
     /**
+     * Outcome baris absensi untuk putaran yang tidak gagal. Kehadiran yang sudah lengkap
+     * tidak diperiksa ulang, termasuk ketika putaran itu hanya menjalankan cek mentor.
+     */
+    fun absensiOutcomeFor(
+        isAttendanceAlreadyConfirmed: Boolean,
+        networkSkipped: Boolean
+    ): SchedulerRunOutcome =
+        if (isAttendanceAlreadyConfirmed || networkSkipped) {
+            SchedulerRunOutcome.SKIPPED_SETTLED
+        } else {
+            SchedulerRunOutcome.RAN
+        }
+
+    /**
      * Menggabungkan kejadian yang berdekatan (di bawah [maxGapMillis]) menjadi satu totol.
      */
     fun clusterEvents(

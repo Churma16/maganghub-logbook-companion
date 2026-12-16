@@ -16,13 +16,30 @@ import id.churma.maganghubcompanion.data.storage.SchedulerRunStore
  */
 object SchedulerRunRecorder {
 
+    /**
+     * Sumber yang dihitung sebagai putaran scheduler. Aksi pengguna (buka aplikasi, widget,
+     * login, tombol manual) sudah tercatat di log aktivitas dan sengaja tidak masuk jalur
+     * ini supaya baris tidak mencampur "cron jalan" dengan "pengguna menekan tombol".
+     */
+    private val SCHEDULER_TRIGGERS = setOf(
+        "alarm",
+        "periodic",
+        "mentor_periodic",
+        "always_on",
+        "boot",
+        "auto"
+    )
+
     private val store: SchedulerRunStore? by lazy {
         try {
-            SchedulerRunStore(MagangHubApp.instance)
+            SchedulerRunStore.get(MagangHubApp.instance)
         } catch (_: Throwable) {
             null
         }
     }
+
+    fun isSchedulerTrigger(triggerSource: String?): Boolean =
+        triggerSource == null || triggerSource in SCHEDULER_TRIGGERS
 
     fun record(
         concern: SchedulerConcern,
@@ -30,6 +47,7 @@ object SchedulerRunRecorder {
         triggerSource: String? = null,
         timestampMillis: Long = System.currentTimeMillis()
     ) {
+        if (!isSchedulerTrigger(triggerSource)) return
         try {
             store?.append(SchedulerRunEvent(timestampMillis, concern, outcome, triggerSource))
         } catch (_: Throwable) {
