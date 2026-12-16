@@ -6,6 +6,7 @@ import id.churma.maganghubcompanion.data.api.AttendanceItem
 import id.churma.maganghubcompanion.data.api.FeedbackApiClient
 import id.churma.maganghubcompanion.data.api.FeedbackApiClientImpl
 import id.churma.maganghubcompanion.data.api.ForbiddenException
+import id.churma.maganghubcompanion.data.api.KemnakerAuthException
 import id.churma.maganghubcompanion.data.api.MagangHubApiClient
 import id.churma.maganghubcompanion.data.api.RateLimitedException
 import id.churma.maganghubcompanion.data.api.UnauthorizedSessionException
@@ -326,9 +327,13 @@ class AttendanceRepositoryImpl(
                 if (retryFailure is CancellationException) throw retryFailure
                 // Kegagalan jaringan biasa bukan masalah sesi, dan percobaan pertama pun tidak
                 // dicatat. Hanya kegagalan yang benar-benar menyangkut sesi yang masuk baris SESI.
-                val outcome = SchedulerRunRecorder.outcomeForFailure(retryFailure)
-                if (outcome != SchedulerRunOutcome.FAILED_NETWORK) {
-                    SchedulerRunRecorder.record(SchedulerConcern.SESI, outcome, sourceCode)
+                val sessionOutcome = SchedulerRunRecorder.outcomeForFailure(retryFailure)
+                val isSessionFailure = retryFailure is UnauthorizedSessionException ||
+                    retryFailure is KemnakerAuthException ||
+                    retryFailure is RateLimitedException ||
+                    retryFailure is ForbiddenException
+                if (isSessionFailure) {
+                    SchedulerRunRecorder.record(SchedulerConcern.SESI, sessionOutcome, sourceCode)
                 }
                 throw retryFailure
             }

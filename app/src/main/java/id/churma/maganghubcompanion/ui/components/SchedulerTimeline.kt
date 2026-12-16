@@ -330,7 +330,7 @@ private fun SchedulerTimelineRail(
             drawRect(
                 color = futureTint,
                 topLeft = Offset(x, 0f),
-                size = Size((size.width - x).coerceAtLeast(0f), size.height)
+                size = Size((railEnd - x).coerceAtLeast(0f), size.height)
             )
             drawLine(
                 color = nowColor,

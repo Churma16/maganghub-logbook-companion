@@ -111,6 +111,31 @@ class SchedulerRunTimelineTest {
     }
 
     @Test
+    fun `every outcome has a glyph and a description`() {
+        SchedulerRunOutcome.values().forEach { outcome ->
+            assertTrue("glyph kosong untuk $outcome", SchedulerRunTimeline.glyphFor(outcome).isNotEmpty())
+            assertTrue(
+                "deskripsi kosong untuk $outcome",
+                SchedulerRunTimeline.descriptionFor(outcome).isNotEmpty()
+            )
+        }
+        assertEquals(
+            "\u25CB",
+            SchedulerRunTimeline.glyphFor(SchedulerRunOutcome.SKIPPED_DUPLICATE)
+        )
+        assertEquals("\u2715", SchedulerRunTimeline.glyphFor(SchedulerRunOutcome.FAILED_AUTH))
+    }
+
+    @Test
+    fun `window bounds never leaves the day`() {
+        val tooEarly = SchedulerRunTimeline.windowBoundsMinutes(startHour = -5, endHour = 30)
+
+        assertTrue(tooEarly.first >= 0)
+        assertTrue(tooEarly.last <= SchedulerRunTimeline.MINUTES_PER_DAY)
+        assertEquals(SchedulerRunTimeline.MAX_WINDOW_HOURS * 60, tooEarly.last - tooEarly.first)
+    }
+
+    @Test
     fun `next trigger follows armed alarm for attendance and session`() {
         val armed = wibMillis(21)
 

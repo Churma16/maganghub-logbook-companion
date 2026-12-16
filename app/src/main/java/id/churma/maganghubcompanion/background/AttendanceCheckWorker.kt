@@ -192,15 +192,16 @@ class AttendanceCheckWorker(
             cachedHomeData = cachedHomeData
         )
 
-        fun recordCycleFailure(error: Throwable) {
+        fun recordCycleFailure(error: Throwable, mentorCheckIntended: Boolean = false) {
             val outcome = SchedulerRunRecorder.outcomeForFailure(error)
             // Kehadiran yang sudah lengkap tidak diperiksa pada putaran ini: kegagalan cek mentor
             // bukan kegagalan absensi, jadi baris absensi tetap "sudah lengkap".
             recordAbsensi(
                 if (isAttendanceAlreadyConfirmed) SchedulerRunOutcome.SKIPPED_SETTLED else outcome
             )
-            // Jalur cek-mentor sudah mencatat pending di repository; jangan digandakan di sini.
-            if (!isAttendanceAlreadyConfirmed) {
+            // Setelah cek mentor benar-benar berjalan, repository yang mencatat pending supaya
+            // tidak ganda. Kalau putaran gagal sebelum itu, worker yang mencatat.
+            if (!isAttendanceAlreadyConfirmed || mentorCheckIntended) {
                 SchedulerRunRecorder.record(SchedulerConcern.PENDING_MENTOR, outcome, rawTrigger)
             }
         }
@@ -260,7 +261,7 @@ class AttendanceCheckWorker(
                 MagangHubApp.instance.attendanceRepository
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to obtain AttendanceRepository instance", e)
-                recordCycleFailure(e)
+                recordCycleFailure(e, mentorCheckIntended = true)
                 return@withLock Result.retry()
             }
 
