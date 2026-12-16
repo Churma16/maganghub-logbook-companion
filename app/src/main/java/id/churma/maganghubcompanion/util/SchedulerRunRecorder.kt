@@ -18,15 +18,15 @@ object SchedulerRunRecorder {
 
     /**
      * Sumber yang dihitung sebagai putaran scheduler. Aksi pengguna (buka aplikasi, widget,
-     * login, tombol manual) sudah tercatat di log aktivitas dan sengaja tidak masuk jalur
-     * ini supaya baris tidak mencampur "cron jalan" dengan "pengguna menekan tombol".
+     * login, tombol manual, tombol aksi di notifikasi) sudah tercatat di log aktivitas dan
+     * sengaja tidak masuk jalur ini supaya baris tidak mencampur "cron jalan" dengan
+     * "pengguna menekan tombol". Daftar ini mencerminkan `AttendanceCheckWorker.isAutomaticTrigger`.
      */
     private val SCHEDULER_TRIGGERS = setOf(
         "alarm",
         "periodic",
         "mentor_periodic",
         "always_on",
-        "boot",
         "auto"
     )
 

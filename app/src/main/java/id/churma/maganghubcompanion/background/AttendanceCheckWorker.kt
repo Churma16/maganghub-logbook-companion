@@ -256,7 +256,7 @@ class AttendanceCheckWorker(
                 MagangHubApp.instance.attendanceRepository
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to obtain AttendanceRepository instance", e)
-                recordAbsensi(SchedulerRunOutcome.FAILED_NETWORK)
+                recordCycleFailure(e)
                 return@withLock Result.retry()
             }
 
