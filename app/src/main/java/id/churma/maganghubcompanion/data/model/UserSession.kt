@@ -32,7 +32,8 @@ data class AttendanceCheckResult(
 data class MentorSyncResult(
     val pendingCount: Int,
     val approvedCount: Int = 0,
-    val debugMsg: String? = null
+    val debugMsg: String? = null,
+    val fetchFailed: Boolean = false
 )
 
 /**

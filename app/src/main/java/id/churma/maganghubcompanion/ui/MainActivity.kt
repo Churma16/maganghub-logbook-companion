@@ -147,8 +147,16 @@ fun MainContent(viewModel: AttendanceViewModel) {
         Scaffold { innerPadding ->
             ActivityLogScreen(
                 logs = uiState.activityLogs,
+                schedulerRuns = uiState.schedulerRuns,
+                nextTriggerMillis = uiState.nextTriggerMillis,
+                lastMentorCheckMillis = uiState.lastMentorCheckMillis,
+                mentorTtlMillis = uiState.mentorTtlMillis,
+                mentorReminderEnabled = uiState.reminderSettings.mentorReminderEnabled,
+                windowStartHour = uiState.reminderSettings.startHour,
+                windowEndHour = uiState.reminderSettings.endHour,
                 onBack = { viewModel.setActivityLogOpen(false) },
                 onClearLogs = { viewModel.clearActivityLogs() },
+                onRefreshTimeline = { viewModel.refreshSchedulerTimeline() },
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)

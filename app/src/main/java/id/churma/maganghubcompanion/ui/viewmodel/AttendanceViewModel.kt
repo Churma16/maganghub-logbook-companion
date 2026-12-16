@@ -16,16 +16,21 @@ import id.churma.maganghubcompanion.data.model.FeedbackRequest
 import id.churma.maganghubcompanion.data.model.FeedbackType
 import id.churma.maganghubcompanion.data.model.LegalDocumentType
 import id.churma.maganghubcompanion.data.model.ReminderSettings
+import id.churma.maganghubcompanion.data.model.SchedulerRunEvent
 import id.churma.maganghubcompanion.data.model.ThemeMode
 import id.churma.maganghubcompanion.data.model.UpdateCheckState
 import id.churma.maganghubcompanion.data.repository.AttendanceRepository
+import id.churma.maganghubcompanion.data.repository.AttendanceRepositoryImpl
+import id.churma.maganghubcompanion.data.storage.SchedulerRunStore
 import id.churma.maganghubcompanion.widget.AttendanceWidgetHelper
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZonedDateTime
@@ -581,19 +586,75 @@ class AttendanceViewModel(
     }
 
     fun setActivityLogOpen(open: Boolean) {
-        if (open) {
-            val freshLogs = repository.getActivityLogs()
-            _uiState.update { it.copy(isActivityLogOpen = true, activityLogs = freshLogs) }
-        } else {
+        if (!open) {
             _uiState.update { it.copy(isActivityLogOpen = false) }
+            return
         }
+        val freshLogs = repository.getActivityLogs()
+        _uiState.update { it.copy(isActivityLogOpen = true, activityLogs = freshLogs) }
+        refreshSchedulerTimeline()
+    }
+
+    /**
+     * Membaca ulang ledger dan jadwal alarm. Dipanggil saat layar log dibuka dan saat
+     * tampilan 24 jam ditutup, karena rotasi membuat Activity dijalankan ulang dan alarm
+     * dijadwalkan ulang dengan jitter baru.
+     */
+    fun refreshSchedulerTimeline() {
+        viewModelScope.launch {
+            val snapshot = withContext(Dispatchers.IO) {
+                SchedulerTimelineSnapshot(
+                    runs = readSchedulerRuns(),
+                    nextTriggerMillis = readNextTriggerMillis(),
+                    lastMentorCheckMillis = readLastMentorCheckMillis()
+                )
+            }
+            _uiState.update {
+                it.copy(
+                    schedulerRuns = snapshot.runs,
+                    nextTriggerMillis = snapshot.nextTriggerMillis,
+                    lastMentorCheckMillis = snapshot.lastMentorCheckMillis,
+                    mentorTtlMillis = AttendanceRepositoryImpl.mentorTtlMillis(it.reminderSettings)
+                )
+            }
+        }
+    }
+
+    private data class SchedulerTimelineSnapshot(
+        val runs: List<SchedulerRunEvent>,
+        val nextTriggerMillis: Long,
+        val lastMentorCheckMillis: Long
+    )
+
+    private fun readSchedulerRuns(): List<SchedulerRunEvent> = try {
+        SchedulerRunStore.get(MagangHubApp.instance).getEvents()
+    } catch (_: Throwable) {
+        emptyList()
+    }
+
+    private fun readNextTriggerMillis(): Long = try {
+        AttendanceAlarmScheduler.getNextTriggerMillis(MagangHubApp.instance)
+    } catch (_: Throwable) {
+        0L
+    }
+
+    private fun readLastMentorCheckMillis(): Long = try {
+        MagangHubApp.instance.encryptedPreferences.getLastMentorCheckTimestamp()
+    } catch (_: Throwable) {
+        0L
     }
 
     fun clearActivityLogs() {
         repository.clearActivityLogs()
+        try {
+            SchedulerRunStore.get(MagangHubApp.instance).clear()
+        } catch (_: Throwable) {
+            // Ledger opsional; pembersihan log tetap dianggap berhasil.
+        }
         _uiState.update {
             it.copy(
                 activityLogs = emptyList(),
+                schedulerRuns = emptyList(),
                 successMessage = "Log aktivitas dihapus"
             )
         }
