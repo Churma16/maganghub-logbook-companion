@@ -336,7 +336,7 @@ Bila di perangkat tertentu rotasi paksa tetap berputar balik, fallback yang suda
 |---|---|
 | Berkas | `maganghub_scheduler_runs` (preferensi biasa, bukan terenkripsi) |
 | Kunci | `runs` berisi array JSON |
-| Format | `[{"t":1734000000000,"c":"ABSENSI","o":"RAN","src":"alarm"}]` |
+| Format | `[{"timestampMillis":1734000000000,"concern":"ABSENSI","outcome":"RAN","triggerSource":"alarm"}]` |
 | Retensi | 3 hari WIB terakhir |
 | Batas keras | 2000 kejadian, dibuang dari yang tertua |
 | Pemangkasan | saat tulis dan saat baca |
@@ -354,49 +354,63 @@ Kunci trigger sengaja tidak disimpan di berkas ledger: sumber kebenarannya adala
 ```kotlin
 // util/SchedulerRunRecorder.kt
 object SchedulerRunRecorder {
+    fun isSchedulerTrigger(triggerSource: String?): Boolean
     fun record(
         concern: SchedulerConcern,
         outcome: SchedulerRunOutcome,
-        triggerSource: String?,
+        triggerSource: String? = null,
         timestampMillis: Long = System.currentTimeMillis()
     )
+    fun recordFailure(concern: SchedulerConcern, error: Throwable, triggerSource: String? = null)
+    fun outcomeForFailure(error: Throwable): SchedulerRunOutcome
 }
 
 // data/storage/SchedulerRunStore.kt
-class SchedulerRunStore(context: Context) {
-    fun append(event: SchedulerRunEvent)
-    fun getEvents(retainDays: Int = 3): List<SchedulerRunEvent>
+class SchedulerRunStore private constructor(context: Context) {
+    fun getEvents(nowMillis: Long = System.currentTimeMillis()): List<SchedulerRunEvent>
+    fun append(event: SchedulerRunEvent, nowMillis: Long = System.currentTimeMillis())
     fun clear()
+
+    companion object {
+        fun get(context: Context): SchedulerRunStore
+    }
 }
 
-// data/model/SchedulerRunTimeline.kt, fungsi murni
+// data/model/SchedulerRunEvent.kt, fungsi murni
 object SchedulerRunTimeline {
-    fun windowBounds(startHour: Int, endHour: Int): IntRange
-    fun clusterEvents(events: List<SchedulerRunEvent>, maxGapMinutes: Int): List<SchedulerRunCluster>
+    fun windowBoundsMinutes(startHour: Int, endHour: Int): IntRange
+    fun fractionWithinWindow(timestampMillis: Long, windowStartMinute: Int, windowEndMinute: Int): Float?
+    fun clusterEvents(events: List<SchedulerRunEvent>, maxGapMillis: Long = 10 * 60_000L): List<SchedulerRunCluster>
+    fun absensiOutcomeFor(isAttendanceAlreadyConfirmed: Boolean, networkSkipped: Boolean): SchedulerRunOutcome
     fun glyphFor(outcome: SchedulerRunOutcome): String
     fun nextTriggerFor(
         concern: SchedulerConcern,
-        armedTriggerMillis: Long?,
+        armedTriggerMillis: Long,
         lastMentorCheckMillis: Long,
         mentorTtlMillis: Long
     ): Long?
 }
 
-// ui/components/SchedulerTimelineCard.kt
+// ui/components/SchedulerTimeline.kt
 @Composable
 fun SchedulerTimelineCard(
     events: List<SchedulerRunEvent>,
-    windowStartMinutes: Int,
-    windowEndMinutes: Int,
-    nextTriggerMillis: Long?,
+    nextTriggerMillis: Long,
+    lastMentorCheckMillis: Long,
+    mentorTtlMillis: Long,
+    mentorReminderEnabled: Boolean,
+    startHour: Int,
+    endHour: Int,
     onExpand: () -> Unit
 )
 
-// ui/screens/SchedulerTimelineFullScreen.kt
 @Composable
 fun SchedulerTimelineFullScreen(
     events: List<SchedulerRunEvent>,
-    nextTriggerMillis: Long?,
+    nextTriggerMillis: Long,
+    lastMentorCheckMillis: Long,
+    mentorTtlMillis: Long,
+    mentorReminderEnabled: Boolean,
     onDismiss: () -> Unit
 )
 ```
@@ -429,19 +443,22 @@ Parameter `nextTriggerMillis` pada kedua komponen UI berasal dari `state_next_tr
 
 ## 13. Rencana Pengujian
 
-Unit test, tanpa dependensi Android:
+Unit test, tanpa dependensi Android. Status: [x] dikerjakan, [ ] ditunda.
 
-1. `glyphFor` memetakan setiap outcome ke glyph yang benar.
-2. `windowBounds` menghasilkan 16–24 untuk bawaan, 12–24 saat jendela lebih dari 12 jam, dan tidak pernah melewati 0–24.
-3. `clusterEvents` menggabungkan kejadian berjarak di bawah ambang, memilih outcome terburuk, dan menghitung jumlah anggota.
-4. Posisi totol: 16:03 menghasilkan fraksi 0.6687, 23:59 menghasilkan 0.9993.
-5. Pemangkasan retensi: kejadian berumur 3 hari 23 jam dibuang, 2 hari 23 jam dipertahankan.
-6. `SchedulerRunRecorder.record` tidak melempar saat storage melempar.
-7. Jalur dedup worker tetap menulis record untuk ketiga concern.
-8. `nextTriggerFor` mengembalikan `null` untuk `PENDING_MENTOR` ketika `lastMentorCheck + TTL` jatuh setelah trigger berikutnya.
-9. `nextTriggerFor` mengembalikan `armedTriggerMillis` untuk `ABSENSI` dan `SESI` selama trigger tersedia.
-10. Menyimpan `ReminderSettings` baru tidak mengubah daftar kejadian yang sudah tersimpan.
-11. `scheduleNextAlarm` menulis `state_next_trigger_millis` pada jalur normal maupun jalur override (snooze).
+1. [x] `glyphFor` memetakan setiap outcome ke glyph yang benar.
+2. [x] `windowBoundsMinutes` menghasilkan 16–24 untuk bawaan, 12–24 saat jendela lebih dari 12 jam, dan tidak pernah melewati 0–24.
+3. [x] `clusterEvents` menggabungkan kejadian berjarak di bawah ambang, memilih outcome terburuk, dan menghitung jumlah anggota.
+4. [x] Posisi totol: 20:00 pada jendela 16–24 menghasilkan fraksi 0.5, dan `fractionWithinWindow` mengembalikan `null` di luar jendela.
+5. [x] Pemangkasan retensi: hanya 3 hari terakhir yang dipertahankan.
+6. [ ] `SchedulerRunRecorder.record` tidak melempar saat storage melempar (butuh store yang bisa di-inject, lihat 18.9).
+7. [ ] Jalur dedup worker menulis record untuk ketiga concern (butuh Robolectric, lihat 18.9).
+8. [x] `nextTriggerFor` mengembalikan `null` untuk `PENDING_MENTOR` ketika `lastMentorCheck + TTL` jatuh setelah trigger berikutnya.
+9. [x] `nextTriggerFor` mengembalikan `armedTriggerMillis` untuk `ABSENSI` dan `SESI` selama trigger tersedia.
+10. [ ] Menyimpan `ReminderSettings` baru tidak mengubah daftar kejadian yang sudah tersimpan (lihat 18.9).
+11. [ ] `scheduleNextAlarm` menulis `state_next_trigger_millis` (lihat 18.9).
+12. [x] `absensiOutcomeFor` mengembalikan `SKIPPED_SETTLED` saat kehadiran sudah lengkap atau jaringan dilewati.
+13. [x] `isSchedulerTrigger` menerima sumber scheduler dan menolak sumber aksi pengguna.
+14. [x] `outcomeForFailure` memetakan sesi, cooldown, dan jaringan ke outcome berbeda.
 
 Manual test:
 
@@ -486,7 +503,7 @@ Manual test:
 | Serialisasi JSON pada setiap kejadian | I/O berlebih | Batas 2000 kejadian, `apply()` asinkron |
 | Pencatatan menggandakan record | Totol ganda | Satu titik keputusan per concern, diuji dengan unit test |
 | Baris pending dominan `○` disalahartikan sebagai rusak | Kebingungan pengguna | Label TTL pada baris dan keterangan di lembar detail |
-| `◌` menunjuk waktu yang tidak akan pernah terjadi | Pengguna menunggu alarm yang salah | Selalu baca `state_next_trigger_millis`, jangan hitung ulang jitter |
+| `◌` menunjuk waktu yang tidak akan pernah terjadi | Pengguna menunggu alarm yang salah | Baca `state_next_trigger_millis`, buang trigger yang sudah lewat, dan baca ulang tiap kali tampilan penuh ditutup |
 | Riwayat ikut berubah saat interval diedit | Bukti hilang, garis tidak bisa dipercaya | Event append-only dan diuji lewat test nomor 10 |
 
 ---
@@ -501,12 +518,16 @@ Manual test:
 - [x] `nextTriggerFor` dengan aturan TTL baris pending
 - [x] Instrumentasi jalur absensi di worker
 - [x] Instrumentasi pending mentor dan sesi di repository
+- [x] Penyaringan sumber: hanya putaran scheduler yang masuk ledger (18.7)
+- [x] `◌` pending disembunyikan saat pengingat mentor nonaktif
+- [x] Store aman untuk penulis ganda (lock proses dan satu instance, 18.10)
 - [x] `SchedulerTimelineCard` dan garis waktu
 - [x] `SchedulerTimelineFullScreen` dengan rotasi paksa
 - [ ] Penanda aktivitas di luar jendela potret (lihat catatan 18.3)
 - [x] Pemasangan kartu di `ActivityLogScreen`
 - [x] Penghapusan bersama pada dialog hapus riwayat
 - [ ] `contentDescription` setiap totol (lihat catatan 18.2)
+- [ ] Unit test jalur pencatatan worker dan repository (lihat catatan 18.9)
 
 ---
 
@@ -535,22 +556,37 @@ Rancangan meminta penanda khusus untuk aktivitas di luar rentang jendela. Implem
 memilih tidak menggambar apa pun di luar jendela dan mengandalkan mode 24 jam untuk melihat
 seluruh hari. Alasannya: penanda tambahan di ujung rel akan terlihat seperti totol palsu.
 
-### 18.4 Baris SESI hanya tercatat saat benar-benar dipakai
+### 18.4 Kepemilikan record per concern (revisi)
 
-Deviasi dari D9. Setiap putaran selalu menulis record `ABSENSI` dan `PENDING_MENTOR` (termasuk
-jalur dilewati), tetapi `SESI` hanya ditulis ketika token benar-benar dipakai, diperbarui,
-atau gagal. Putaran yang melewati jaringan tidak menyentuh sesi sama sekali, dan menulis
-`○` di sana akan menyatakan sesuatu yang tidak terjadi. Bila sesi diperbarui pada putaran yang
-sama, penggabungan 18.1 membuat satu totol dengan outcome `◑` (prioritas lebih tinggi dari `●`).
+Deviasi dari D9. Tidak setiap concern ditulis di setiap tempat:
+
+- `ABSENSI` ditulis setiap putaran worker, termasuk jalur dilewati dan gagal. Bila kehadiran hari itu sudah lengkap, outcome-nya `SKIPPED_SETTLED` walaupun putaran itu tetap menjalankan cek mentor (`SchedulerRunTimeline.absensiOutcomeFor`): tidak ada permintaan absensi yang terjadi, jadi menulis `RAN` akan berbohong.
+- `PENDING_MENTOR` ditulis oleh worker hanya pada keputusan yang diambil worker sendiri: duplikat, tidak jatuh tempo, repository tidak tersedia, atau gagal sebelum cek mentor dimulai. Begitu cek mentor berjalan, repository yang menulis satu record pending, termasuk saat fetch-nya gagal (`MentorSyncResult.fetchFailed` menjadi `FAILED_NETWORK`). Satu kegagalan tidak boleh menjadi dua totol.
+- `SESI` ditulis di repository pada titik pemakaian token: sukses, diperbarui, atau gagal, termasuk kegagalan login otomatis di awal `executeWithValidToken` dan kegagalan pada blok ulang setelah 401. Putaran yang melewati jaringan tidak menyentuh sesi, dan menulis `○` di sana akan menyatakan sesuatu yang tidak terjadi.
+
+Bila sesi diperbarui pada putaran yang sama, penggabungan 18.1 membuat satu totol dengan outcome `◑`.
 
 ### 18.5 Retensi store diuji lewat fungsi murni
 
-`SchedulerRunTimeline.retainRecent` diuji langsung. `SchedulerRunStore` hanya membungkus
-`SharedPreferences` dan memanggil fungsi murni itu, sehingga tidak ada unit test Android
-instrumented tambahan pada PR ini.
+`SchedulerRunTimeline.retainRecent` diuji langsung. `SchedulerRunStore` hanya membungkus `SharedPreferences` dan memanggil fungsi murni itu, sehingga tidak ada unit test Android instrumented tambahan pada PR ini.
 
 ### 18.6 Rotasi ditangani di layar, bukan di ViewModel
 
-Flag perlu bertahan melewati pembuatan ulang Activity saat rotasi. `rememberSaveable` di
-`ActivityLogScreen` sudah memenuhi itu, sehingga tidak perlu state tambahan di ViewModel.
+Flag perlu bertahan melewati pembuatan ulang Activity saat rotasi. `rememberSaveable` di `ActivityLogScreen` sudah memenuhi itu, sehingga tidak perlu state tambahan di ViewModel.
+
+### 18.7 Hanya putaran scheduler yang masuk ledger
+
+Baris ini menjawab pertanyaan "apakah cron-nya jalan", jadi `SchedulerRunRecorder.record` membuang sumber aksi pengguna (`manual`, `app_launch`, `widget`, `login`). Aksi itu tetap tercatat di log aktivitas seperti sebelumnya. Tanpa penyaringan, tombol manual akan mengisi baris `SESI` dan `PENDING_MENTOR` sementara baris `ABSENSI` tetap kosong, dan garis berhenti menjadi bukti jadwal.
+
+### 18.8 Retensi dipangkas terhadap jam saat dibaca
+
+`SchedulerRunTimeline.retainRecent` memakai `nowMillis` yang diberikan pemanggil, bukan jam yang disimpan saat menulis. Jam perangkat yang melompat ke depan karena itu membuang riwayat lebih awal dan tidak bisa dikembalikan. Alternatifnya adalah memangkas terhadap jam tulis terakhir, tetapi itu menyembunyikan entri yang sudah terlalu tua jika aplikasi lama tidak dibuka. PR ini memilih pemangkasan terhadap jam baca.
+
+### 18.9 Jalur pencatatan worker dan repository belum diuji otomatis
+
+Butir 6, 7, 10, dan 11 pada bagian 13 belum dikerjakan. Jalur-jalur itu berada di `AttendanceCheckWorker` dan `AttendanceRepositoryImpl` yang memerlukan `SharedPreferences`, `WorkManager`, dan klien jaringan, sehingga butuh store dan repository yang bisa di-inject atau uji Robolectric. Yang diuji sekarang adalah keputusan murninya (`absensiOutcomeFor`, `isSchedulerTrigger`, `outcomeForFailure`), bukan pemanggilnya. Konsekuensinya: salah pilih outcome di satu call site masih hanya tertangkap review manual.
+
+### 18.10 Store diserialkan dan dipakai lewat satu instance
+
+`append` adalah baca-ubah-tulis, sedangkan penulisnya ada tiga (worker, service, UI) dan `clear()` bisa berjalan bersamaan. Karena itu semua operasi masuk ke satu lock di companion dan seluruh pemanggil memakai `SchedulerRunStore.get(context)`, bukan membuat instance baru per pemanggilan. Tanpa itu dua penulis yang membaca daftar yang sama akan saling menimpa, dan `clear()` bisa "hidup kembali" karena append yang sudah membaca sebelum penghapusan menulis ulang daftar lama.
 
