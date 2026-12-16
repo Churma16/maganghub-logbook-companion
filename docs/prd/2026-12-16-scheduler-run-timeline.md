@@ -560,9 +560,9 @@ seluruh hari. Alasannya: penanda tambahan di ujung rel akan terlihat seperti tot
 
 Deviasi dari D9. Tidak setiap concern ditulis di setiap tempat:
 
-- `ABSENSI` ditulis setiap putaran worker, termasuk jalur dilewati dan gagal. Bila kehadiran hari itu sudah lengkap, outcome-nya `SKIPPED_SETTLED` walaupun putaran itu tetap menjalankan cek mentor (`SchedulerRunTimeline.absensiOutcomeFor`): tidak ada permintaan absensi yang terjadi, jadi menulis `RAN` akan berbohong.
+- `ABSENSI` ditulis setiap putaran worker, termasuk jalur dilewati dan gagal. Bila kehadiran hari itu sudah lengkap, outcome-nya `SKIPPED_SETTLED` walaupun putaran itu tetap menjalankan cek mentor (`SchedulerRunTimeline.absensiOutcomeFor`): tidak ada permintaan absensi yang terjadi, jadi menulis `RAN` akan berbohong. Aturan yang sama berlaku saat putaran gagal: kegagalan cek mentor pada hari yang absensinya sudah lengkap tidak menulis `✕` di baris absensi.
 - `PENDING_MENTOR` ditulis oleh worker hanya pada keputusan yang diambil worker sendiri: duplikat, tidak jatuh tempo, repository tidak tersedia, atau gagal sebelum cek mentor dimulai. Begitu cek mentor berjalan, repository yang menulis satu record pending, termasuk saat fetch-nya gagal (`MentorSyncResult.fetchFailed` menjadi `FAILED_NETWORK`). Satu kegagalan tidak boleh menjadi dua totol.
-- `SESI` ditulis di repository pada titik pemakaian token: sukses, diperbarui, atau gagal, termasuk kegagalan login otomatis di awal `executeWithValidToken` dan kegagalan pada blok ulang setelah 401. Putaran yang melewati jaringan tidak menyentuh sesi, dan menulis `○` di sana akan menyatakan sesuatu yang tidak terjadi.
+- `SESI` ditulis di repository pada titik pemakaian token: sukses, diperbarui, atau gagal, termasuk kegagalan login otomatis di awal `executeWithValidToken` dan kegagalan pada blok ulang setelah 401. Kegagalan jaringan biasa pada panggilan ulang sengaja tidak dicatat, karena percobaan pertama pun tidak dicatat: yang masuk baris ini hanya kejadian yang benar-benar menyangkut sesi. Putaran yang melewati jaringan tidak menyentuh sesi, dan menulis `○` di sana akan menyatakan sesuatu yang tidak terjadi.
 
 Bila sesi diperbarui pada putaran yang sama, penggabungan 18.1 membuat satu totol dengan outcome `◑`.
 
@@ -576,7 +576,7 @@ Flag perlu bertahan melewati pembuatan ulang Activity saat rotasi. `rememberSave
 
 ### 18.7 Hanya putaran scheduler yang masuk ledger
 
-Baris ini menjawab pertanyaan "apakah cron-nya jalan", jadi `SchedulerRunRecorder.record` membuang sumber aksi pengguna (`manual`, `app_launch`, `widget`, `login`). Aksi itu tetap tercatat di log aktivitas seperti sebelumnya. Tanpa penyaringan, tombol manual akan mengisi baris `SESI` dan `PENDING_MENTOR` sementara baris `ABSENSI` tetap kosong, dan garis berhenti menjadi bukti jadwal.
+Baris ini menjawab pertanyaan "apakah cron-nya jalan", jadi `SchedulerRunRecorder.record` membuang sumber aksi pengguna (`manual`, `app_launch`, `widget`, `login`, dan `notification` dari tombol aksi di notifikasi). Aksi itu tetap tercatat di log aktivitas seperti sebelumnya. Tanpa penyaringan, tombol manual akan mengisi baris `SESI` dan `PENDING_MENTOR` sementara baris `ABSENSI` tetap kosong, dan garis berhenti menjadi bukti jadwal. Alarm tetap masuk karena `AttendanceAlarmReceiver` menandai putarannya dengan sumber `alarm`; `notification` hanya dipakai tombol "Sudah isi" dan "Cek Ulang".
 
 ### 18.8 Retensi dipangkas terhadap jam saat dibaca
 

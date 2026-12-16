@@ -324,7 +324,12 @@ class AttendanceRepositoryImpl(
                 block(refreshedToken)
             } catch (retryFailure: Exception) {
                 if (retryFailure is CancellationException) throw retryFailure
-                SchedulerRunRecorder.recordFailure(SchedulerConcern.SESI, retryFailure, sourceCode)
+                // Kegagalan jaringan biasa bukan masalah sesi, dan percobaan pertama pun tidak
+                // dicatat. Hanya kegagalan yang benar-benar menyangkut sesi yang masuk baris SESI.
+                val outcome = SchedulerRunRecorder.outcomeForFailure(retryFailure)
+                if (outcome != SchedulerRunOutcome.FAILED_NETWORK) {
+                    SchedulerRunRecorder.record(SchedulerConcern.SESI, outcome, sourceCode)
+                }
                 throw retryFailure
             }
         }

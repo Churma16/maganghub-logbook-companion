@@ -186,13 +186,12 @@ fun SchedulerTimelineFullScreen(
 
             val plannedMillis = nextTriggerMillis.takeIf { it > nowMillis }
             if (plannedMillis != null) {
-                val dayLabel = if (SchedulerRunTimeline.isSameWibDay(plannedMillis, nowMillis)) {
-                    ""
-                } else {
-                    "besok "
-                }
+                val isToday = SchedulerRunTimeline.isSameWibDay(plannedMillis, nowMillis)
+                val dayLabel = if (isToday) "" else "besok "
+                // Garis hanya menggambar hari ini, jadi trigger besok disebut apa adanya.
+                val markerNote = if (isToday) "" else " (di luar garis hari ini)"
                 Text(
-                    text = "Alarm berikutnya: $dayLabel${SchedulerRunTimeline.clockLabel(plannedMillis)} WIB",
+                    text = "Alarm berikutnya: $dayLabel${SchedulerRunTimeline.clockLabel(plannedMillis)} WIB$markerNote",
                     style = MaterialTheme.typography.labelMedium
                 )
             } else {
@@ -312,22 +311,22 @@ private fun SchedulerTimelineRail(
 
     Canvas(modifier = modifier.height(railHeight)) {
         val centerY = size.height / 2f
-        val markerRadius = 4.5.dp.toPx()
-        // Titik di ujung rel digeser ke dalam agar tidak terpotong separuh.
-        fun markerCenterX(fraction: Float): Float {
-            val maxX = (size.width - markerRadius).coerceAtLeast(markerRadius)
-            return (size.width * fraction).coerceIn(markerRadius, maxX)
-        }
+        val edgeInset = 4.5.dp.toPx()
+        // Rel digambar di dalam inset selebar radius titik, dan semua penanda memakai skala
+        // yang sama, supaya titik di ujung tidak terpotong tanpa menggeser posisinya.
+        val railStart = edgeInset
+        val railEnd = (size.width - edgeInset).coerceAtLeast(railStart)
+        fun xFor(fraction: Float): Float = railStart + (railEnd - railStart) * fraction
 
         drawLine(
             color = railColor,
-            start = Offset(0f, centerY),
-            end = Offset(size.width, centerY),
+            start = Offset(railStart, centerY),
+            end = Offset(railEnd, centerY),
             strokeWidth = 2.dp.toPx()
         )
 
         nowFraction?.let { fraction ->
-            val x = size.width * fraction
+            val x = xFor(fraction)
             drawRect(
                 color = futureTint,
                 topLeft = Offset(x, 0f),
@@ -344,8 +343,8 @@ private fun SchedulerTimelineRail(
         markerColors.forEach { (fraction, color) ->
             drawCircle(
                 color = color,
-                radius = markerRadius,
-                center = Offset(markerCenterX(fraction), centerY)
+                radius = 4.5.dp.toPx(),
+                center = Offset(xFor(fraction), centerY)
             )
         }
 
@@ -353,7 +352,7 @@ private fun SchedulerTimelineRail(
             drawCircle(
                 color = outlineColor,
                 radius = 4.dp.toPx(),
-                center = Offset(markerCenterX(fraction), centerY),
+                center = Offset(xFor(fraction), centerY),
                 style = Stroke(width = 1.5.dp.toPx())
             )
         }

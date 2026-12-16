@@ -194,7 +194,11 @@ class AttendanceCheckWorker(
 
         fun recordCycleFailure(error: Throwable) {
             val outcome = SchedulerRunRecorder.outcomeForFailure(error)
-            recordAbsensi(outcome)
+            // Kehadiran yang sudah lengkap tidak diperiksa pada putaran ini: kegagalan cek mentor
+            // bukan kegagalan absensi, jadi baris absensi tetap "sudah lengkap".
+            recordAbsensi(
+                if (isAttendanceAlreadyConfirmed) SchedulerRunOutcome.SKIPPED_SETTLED else outcome
+            )
             // Jalur cek-mentor sudah mencatat pending di repository; jangan digandakan di sini.
             if (!isAttendanceAlreadyConfirmed) {
                 SchedulerRunRecorder.record(SchedulerConcern.PENDING_MENTOR, outcome, rawTrigger)
